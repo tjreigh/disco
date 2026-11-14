@@ -595,6 +595,9 @@ describe('GameHud', () => {
           ration: { ...ration, entropy: 1, lastCheck: { result: 'high', total: 22 } },
         });
         expect(hot()).toEqual([4]);
+        // The card-wide glow is skipped so only the offending drops pulse.
+        const card = hud.root.querySelector<HTMLElement>('.game-hud__ration')!;
+        expect(card.classList).not.toContain('game-hud__ration--imbalanced');
 
         vi.advanceTimersByTime(1_600);
         expect(hot()).toEqual([]);
@@ -605,6 +608,8 @@ describe('GameHud', () => {
           ration: { ...ration, entropy: 2, lastCheck: { result: 'low', total: 9 } },
         });
         expect(hot()).toEqual([]);
+        // ...and a low miss keeps the card-wide glow, since there is no single drop to point at.
+        expect(hud.root.querySelector('.game-hud__ration')!.classList).toContain('game-hud__ration--imbalanced');
       } finally {
         vi.useRealTimers();
       }

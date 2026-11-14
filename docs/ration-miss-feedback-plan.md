@@ -73,8 +73,10 @@ the segments themselves.
   `LAST CHECK · TOO MANY` / `TOO FEW` (the label is hidden at 420px and below by the existing rule;
   the red fill and the spoken summary still carry it). The marker keeps the status colour of the
   locked part on purpose: it is the current standing, not the last result.
-- After a too-many miss the largest segments pulse for about 1.5s. A too-few miss pulses nothing in
-  the bar (its board rings are commit 1).
+- After a too-many miss the largest segments flash white for about 1.5s, and the card-wide red glow
+  (which fires on every other entropy rise) is skipped so it cannot drown the flash. A too-few miss
+  keeps the card glow and pulses no segment (its board rings are commit 1).
+- The readout number is rose while a miss is held; the status colour would otherwise show it green.
 - `RationForecast.leavingDrops` says how many of the oldest ledger entries roll off.
 
 ### Known timing quirk (existing, not introduced here)
@@ -88,4 +90,9 @@ check step in the animation.
 - `ration.test.ts`: last-check values for low, high, balanced and between checks, save round trip,
   malformed save rejected, restart clears it, forecast drop split.
 - Browser, seeded run, after the first check at 1000px and 390px: red segmented bar, held after the
-  next drop. NOT checked in a browser: the high-miss pulse (unit-tested only).
+  next drop.
+- Follow-up fix after the user saw the pulse "do the whole card": the first version of the segment
+  pulse was invisible (the segments have no fill of their own, so a brightness filter did nothing),
+  and only the existing card glow showed. Now checked frame by frame with the real HUD and CSS in a
+  browser (the 4-break drop flashes, the card glow is skipped, the readout is rose). A unit test
+  could not have caught the invisible filter; only the rendered frames did.

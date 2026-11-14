@@ -366,9 +366,10 @@
 }
 .game-hud__ration[data-last-check] .game-hud__ration-meter--balance .game-hud__ration-label { color: #fda4af; }
 .game-hud__ration-segment--hot { animation: ration-segment-hot 420ms ease-in-out 3; }
+/* The segment has no fill of its own (the container paints it), so the flash is a white wash. */
 @keyframes ration-segment-hot {
-  0%, 100% { filter: none; }
-  50% { filter: brightness(2.1) saturate(1.3); }
+  0%, 100% { background: rgba(255, 255, 255, 0); }
+  50% { background: rgba(255, 255, 255, .9); }
 }
 .game-hud__ration-band {
   position: absolute;
@@ -394,6 +395,8 @@
 .game-hud__ration[data-status="building"] .game-hud__ration-meter--balance .game-hud__ration-marker { background: #94a3b8; }
 .game-hud__ration[data-status="over"] .game-hud__ration-meter--balance .game-hud__ration-value { color: #fda4af; }
 .game-hud__ration[data-status="balanced"] .game-hud__ration-meter--balance .game-hud__ration-value { color: #6ee7b7; }
+/* A held miss outranks the status colour, so the readout cannot read green after a miss. */
+.game-hud__ration[data-last-check] .game-hud__ration-meter--balance .game-hud__ration-value { color: #fda4af; }
 .game-hud__entropy-pips {
   grid-column: 1 / -1;
   display: flex;
@@ -440,7 +443,7 @@
 @media (prefers-reduced-motion: reduce) {
   .game-hud__ration--recovered,
   .game-hud__ration--imbalanced { animation: none; }
-  .game-hud__ration-segment--hot { animation: none; filter: brightness(1.6); }
+  .game-hud__ration-segment--hot { animation: none; background: rgba(255, 255, 255, .6); }
   .game-hud__ration--recovered { border-color: #34d399; }
   .game-hud__ration--imbalanced { border-color: #fb7185; }
 }

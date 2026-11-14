@@ -549,6 +549,12 @@ export class GameHud {
     const previous = this.lastEntropy;
     this.lastEntropy = entropy;
     if (previous === undefined || entropy === previous) return;
+    // A too-many miss has its own cue on the drops that caused it; the card-wide glow
+    // on top of it would drown that out.
+    if (highMiss && entropy > previous) {
+      this.pulseLargestSegments();
+      return;
+    }
     window.clearTimeout(this.rationFeedbackTimer);
     this.ration.classList.remove('game-hud__ration--recovered', 'game-hud__ration--imbalanced');
     // Force a reflow so a second change in the same frame restarts the pulse.
@@ -559,7 +565,6 @@ export class GameHud {
     this.rationFeedbackTimer = window.setTimeout(() => {
       this.ration.classList.remove('game-hud__ration--recovered', 'game-hud__ration--imbalanced');
     }, 700);
-    if (highMiss && entropy > previous) this.pulseLargestSegments();
   }
 
   /** One segment per drop, as wide as its breaks; drops that broke nothing have no width to draw. */
