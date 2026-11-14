@@ -33,6 +33,12 @@ export interface SavedGameState {
   /** Ration-mode counters; absent in non-Ration and legacy saves. */
   breaksThisLevel?: number;
   rationBreakHistory?: number[];
+  /**
+   * Parallel to `rationBreakHistory`: the `[row, col]` cell of the disc dropped on
+   * each ledger entry, or null once it is gone. Cells, not ids, because a loaded
+   * disc gets a fresh id.
+   */
+  rationWindowCells?: ([number, number] | null)[];
   rationPurgeUsed?: boolean;
   entropy?: number;
   balancedLevels?: number;
@@ -206,11 +212,18 @@ export function deserializeBoard(board: SavedBoard): Board {
   return board.map(row => row.map(cell => cell === null ? null : deserializeDisc(cell)));
 }
 
+function isWindowCell(value: unknown, rules: GameRulesConfig): value is [number, number] {
+  return Array.isArray(value)
+    && value.length === 2
+    && isNonNegativeInteger(value[0]) && value[0] < rules.board.rows
+    && isNonNegativeInteger(value[1]) && value[1] < rules.board.cols;
+}
+
 function parseState(value: unknown, rules: GameRulesConfig, allowGameOver = false): SavedGameState | null {
   if (!isObject(value) || !hasOnlyKeys(value, [
     'phase', 'board', 'cursorCol', 'score', 'dropCount', 'level',
     'turnsPerLevel', 'turnsRemaining',
-  ], ['gravity', 'breaksThisLevel', 'rationBreakHistory', 'rationPurgeUsed', 'entropy', 'balancedLevels', 'balancedStreak'])) return null;
+  ], ['gravity', 'breaksThisLevel', 'rationBreakHistory', 'rationWindowCells', 'rationPurgeUsed', 'entropy', 'balancedLevels', 'balancedStreak'])) return null;
   if ((value.phase !== 'waiting' && (!allowGameOver || value.phase !== 'game-over'))
     || !isNonNegativeInteger(value.cursorCol)
     || !isNonNegativeInteger(value.score)
@@ -223,6 +236,11 @@ function parseState(value: unknown, rules: GameRulesConfig, allowGameOver = fals
     || (value.rationBreakHistory !== undefined
       && (!Array.isArray(value.rationBreakHistory)
         || value.rationBreakHistory.some(item => !isNonNegativeInteger(item))))
+    || (value.rationWindowCells !== undefined
+      && (!Array.isArray(value.rationWindowCells)
+        || !Array.isArray(value.rationBreakHistory)
+        || value.rationWindowCells.length !== value.rationBreakHistory.length
+        || value.rationWindowCells.some(cell => cell !== null && !isWindowCell(cell, rules))))
     || (value.rationPurgeUsed !== undefined && typeof value.rationPurgeUsed !== 'boolean')
     || (value.entropy !== undefined && !isNonNegativeInteger(value.entropy))
     || (value.balancedLevels !== undefined && !isNonNegativeInteger(value.balancedLevels))
@@ -236,6 +254,9 @@ function parseState(value: unknown, rules: GameRulesConfig, allowGameOver = fals
   const rationCounters = {
     ...(value.breaksThisLevel !== undefined ? { breaksThisLevel: value.breaksThisLevel } : {}),
     ...(value.rationBreakHistory !== undefined ? { rationBreakHistory: [...value.rationBreakHistory] } : {}),
+    ...(value.rationWindowCells !== undefined
+      ? { rationWindowCells: value.rationWindowCells.map(cell => cell === null ? null : [cell[0], cell[1]] as [number, number]) }
+      : {}),
     ...(value.rationPurgeUsed !== undefined ? { rationPurgeUsed: value.rationPurgeUsed } : {}),
     ...(value.entropy !== undefined ? { entropy: value.entropy } : {}),
     ...(value.balancedLevels !== undefined ? { balancedLevels: value.balancedLevels } : {}),

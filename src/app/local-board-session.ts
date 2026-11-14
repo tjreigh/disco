@@ -7,7 +7,7 @@ import type {
   ScriptedGameStateOptions,
   TurnResult,
 } from '../game/engine.js';
-import type { PhysicsStep } from '../game/events.js';
+import type { BonusStep, PhysicsStep } from '../game/events.js';
 import { StepKind } from '../game/events.js';
 import { entryEdgeForAngle, snapAngleToEightDirections } from '../game/gravity/settling.js';
 import type { Board, GridPos } from '../game/model.js';
@@ -17,6 +17,7 @@ import type { SaveGameV1 } from '../game/save.js';
 import type { GameState } from '../game/state.js';
 import { GamePhase } from '../game/state.js';
 import type {
+  DiscFlash,
   GravityShiftCue,
   RichDiscAnimation,
   ScoreIndicator,
@@ -24,9 +25,11 @@ import type {
 } from '../ui/rendering/animation-types.js';
 import {
   AnimationQueue,
+  spawnDiscFlash,
   spawnGravityShiftCue,
   spawnScoreIndicator,
   spawnScorePopups,
+  tickDiscFlash,
   tickGravityShiftCue,
   tickScoreIndicators,
   tickScorePopups,
@@ -56,6 +59,8 @@ export interface LocalBoardSessionView {
   readonly scorePopups: readonly ScorePopup[];
   readonly scoreIndicators: readonly ScoreIndicator[];
   readonly gravityShiftCue: GravityShiftCue | null;
+  /** Ration only: ring around the discs a low miss left unbroken. */
+  readonly discFlash: DiscFlash | null;
   readonly rewindPreview: RewindPreview | null;
   readonly longestStreak: number;
   readonly rewindLongestStreaks: readonly number[];
@@ -106,6 +111,7 @@ export class LocalBoardSession {
   private scorePopups: ScorePopup[] = [];
   private scoreIndicators: ScoreIndicator[] = [];
   private gravityShiftCue: GravityShiftCue | null = null;
+  private discFlash: DiscFlash | null = null;
   private rewindPreview: RewindPreview | null = null;
   private longestStreak = 0;
   private rewindLongestStreaks: number[] = [];
@@ -147,6 +153,7 @@ export class LocalBoardSession {
       scorePopups: this.scorePopups,
       scoreIndicators: this.scoreIndicators,
       gravityShiftCue: this.gravityShiftCue,
+      discFlash: this.discFlash,
       rewindPreview: this.rewindPreview,
       longestStreak: this.longestStreak,
       rewindLongestStreaks: this.rewindLongestStreaks,
@@ -354,6 +361,9 @@ export class LocalBoardSession {
         startTime: this.gravityShiftCue.startTime + deltaMs,
       };
     }
+    if (this.discFlash) {
+      this.discFlash = { ...this.discFlash, startTime: this.discFlash.startTime + deltaMs };
+    }
     this.paused = false;
     this.pauseStartedAt = 0;
   }
@@ -364,6 +374,7 @@ export class LocalBoardSession {
     this.scorePopups = tickScorePopups(this.scorePopups, now);
     this.scoreIndicators = tickScoreIndicators(this.scoreIndicators, now);
     this.gravityShiftCue = tickGravityShiftCue(this.gravityShiftCue, now);
+    this.discFlash = tickDiscFlash(this.discFlash, now);
     if (!this.animQueue) return;
 
     if (!this.gravityShiftCue || this.gravityShiftCue.progress >= 0.15) {
@@ -499,6 +510,10 @@ export class LocalBoardSession {
         ));
         return;
       }
+      if (step.bonusKind === 'imbalance') {
+        this.presentRationMiss(step, now);
+        return;
+      }
       this.displayedScore += step.pointsAwarded;
       const bonusLabel = step.bonusKind === 'level'
         ? 'LEVEL BONUS'
@@ -512,6 +527,23 @@ export class LocalBoardSession {
         `+${step.pointsAwarded.toLocaleString('en-US')}`,
         now,
       ));
+    }
+  }
+
+  // A missed Ration check pays nothing, so it only explains itself: which side of the
+  // band the window landed on, by how much, and (for too few breaks) which discs it
+  // left behind.
+  private presentRationMiss(step: BonusStep, now: DOMHighResTimeStamp): void {
+    const miss = step.miss;
+    if (!miss) return;
+    const entropy = `+${miss.entropyGain} ENTROPY`;
+    this.scoreIndicators.push(spawnScoreIndicator(
+      miss.direction === 'low' ? 'TOO FEW BREAKS' : 'TOO MANY BREAKS',
+      `${miss.total} / ${miss.min}–${miss.max} · ${entropy}`,
+      now,
+    ));
+    if (miss.direction === 'low' && miss.discIds.length > 0) {
+      this.discFlash = spawnDiscFlash(miss.discIds, now);
     }
   }
 
@@ -530,6 +562,7 @@ export class LocalBoardSession {
     this.scorePopups = [];
     this.scoreIndicators = [];
     this.gravityShiftCue = null;
+    this.discFlash = null;
   }
 
   private resetRunState(): void {

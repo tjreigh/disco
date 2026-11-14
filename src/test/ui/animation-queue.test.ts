@@ -5,9 +5,11 @@ import {
   interpolateY,
   pushBoardOffsetX,
   pushBoardOffsetY,
+  spawnDiscFlash,
   spawnGravityShiftCue,
   spawnScoreIndicator,
   spawnScorePopups,
+  tickDiscFlash,
   tickGravityShiftCue,
   tickScoreIndicators,
   tickScorePopups,
@@ -696,5 +698,20 @@ describe('score indicators', () => {
     it('returns null immediately for a null input', () => {
       expect(tickGravityShiftCue(null, 0)).toBeNull();
     });
+  });
+});
+
+describe('disc flash', () => {
+  it('pulses twice, rests at the pulse troughs, and expires', () => {
+    const flash = spawnDiscFlash([4, 9], 1_000);
+    const at = (elapsed: number) => tickDiscFlash(flash, 1_000 + elapsed)!;
+
+    expect(at(0).alpha).toBeCloseTo(0);
+    expect(at(flash.duration * 0.25).alpha).toBeCloseTo(1);
+    expect(at(flash.duration * 0.5).alpha).toBeCloseTo(0);
+    expect(at(flash.duration * 0.75).alpha).toBeCloseTo(1);
+    expect(at(flash.duration * 0.5).discIds).toEqual([4, 9]);
+    expect(tickDiscFlash(flash, 1_000 + flash.duration)).toBeNull();
+    expect(tickDiscFlash(null, 0)).toBeNull();
   });
 });

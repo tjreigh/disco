@@ -24,6 +24,7 @@ function gameState(phase = GamePhase.Menu): GameState {
     entropy: 0,
     balancedLevels: 0,
     rationBreakHistory: [],
+    rationWindowDiscs: [],
     rationPurgeUsed: false,
     balancedStreak: 0,
   };

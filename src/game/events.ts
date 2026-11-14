@@ -70,13 +70,32 @@ export interface PushStep {
  * Every bonus a mode can award. Multiplayer carries only the subset its modes award
  * (`WIRE_BONUS_KINDS` in src/shared/multiplayer-contracts.ts); solo-only kinds stay off the wire.
  */
-export const BONUS_KINDS = ['level', 'board-clear', 'stack', 'balanced', 'streak'] as const;
+export const BONUS_KINDS = ['level', 'board-clear', 'stack', 'balanced', 'streak', 'imbalance'] as const;
 export type BonusKind = (typeof BONUS_KINDS)[number];
+
+/** What a missed Ration checkpoint judged, carried by the zero-point `'imbalance'` bonus. */
+export interface RationMissDetail {
+  /** Breaks across the rolling window. */
+  total: number;
+  /** The band the total had to land in, inclusive. */
+  min: number;
+  max: number;
+  direction: 'low' | 'high';
+  /** Entropy this miss added (after the cap at the threshold). */
+  entropyGain: number;
+  /**
+   * Low misses only: ids of discs dropped during the window that are still on the
+   * board, i.e. the ones that were not broken. Empty for a high miss.
+   */
+  discIds: number[];
+}
 
 export interface BonusStep {
   kind: StepKind.Bonus;
   bonusKind: BonusKind;
   pointsAwarded: number;
+  /** Present only on an `'imbalance'` bonus. */
+  miss?: RationMissDetail;
 }
 
 export type PhysicsStep = DropStep | ClearStep | FallStep | RevealStep | PushStep | BonusStep;

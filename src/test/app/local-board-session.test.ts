@@ -2,7 +2,7 @@
 
 import { describe, expect, test, vi } from 'vitest';
 import { LocalBoardSession } from '../../app/local-board-session.js';
-import { CLASSIC_RULES, GRAVITY_RULES } from '../../game/modes/index.js';
+import { CLASSIC_RULES, GRAVITY_RULES, RATION_RULES } from '../../game/modes/index.js';
 import { GamePhase } from '../../game/state.js';
 
 function drain(session: LocalBoardSession, maxFrames = 30): void {
@@ -79,5 +79,34 @@ describe('LocalBoardSession', () => {
     expect(restored.state.dropCount).toBe(1);
     expect(restored.view.longestStreak).toBe(4);
     expect(restored.view.visualBoard).toEqual(restored.state.board);
+  });
+
+  test('a missed Ration check explains itself, and a low miss rings the unbroken discs', () => {
+    const session = new LocalBoardSession({ rules: RATION_RULES, seed: 1 });
+    const titles = new Set<string>();
+    let flashedIds: readonly number[] = [];
+    let now = 0;
+    // Every lane in turn, so the board fills without clearing much and the first check misses.
+    for (let turn = 0; turn < 40 && session.state.phase !== GamePhase.GameOver && titles.size === 0; turn++) {
+      if (!session.drop(turn % 7).accepted) continue;
+      while (session.state.phase === GamePhase.Animating) {
+        now += 16;
+        session.tick(now);
+        for (const indicator of session.view.scoreIndicators) {
+          if (indicator.title.includes('BREAKS')) titles.add(`${indicator.title}|${indicator.detail}`);
+        }
+        if (session.view.discFlash) flashedIds = session.view.discFlash.discIds;
+      }
+    }
+
+    expect([...titles]).toHaveLength(1);
+    const [title, detail] = [...titles][0]!.split('|');
+    expect(detail).toMatch(/^\d+ \/ \d+–\d+ · \+\d ENTROPY$/);
+    if (title === 'TOO FEW BREAKS') {
+      expect(flashedIds.length).toBeGreaterThan(0);
+    } else {
+      expect(title).toBe('TOO MANY BREAKS');
+      expect(flashedIds).toHaveLength(0);
+    }
   });
 });

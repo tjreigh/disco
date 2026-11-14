@@ -111,6 +111,7 @@ function makeState(overrides: Partial<GameState> = {}): GameState {
     entropy: 0,
     balancedLevels: 0,
     rationBreakHistory: [],
+    rationWindowDiscs: [],
     rationPurgeUsed: false,
     balancedStreak: 0,
     ...overrides,

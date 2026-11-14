@@ -1077,6 +1077,7 @@ export class SoloSessionController {
       undefined,
       undefined,
       this.rationLaneMarkers(),
+      view.discFlash,
     );
   }
 

@@ -4,6 +4,7 @@ import { makeEmptyBoard, placeDisc } from '../../game/board.js';
 import { makeDisc } from '../../game/disc.js';
 import { DiscKind } from '../../game/model.js';
 import { StepKind } from '../../game/events.js';
+import type { BonusStep, PhysicsStep } from '../../game/events.js';
 import { GamePhase } from '../../game/state.js';
 import { RATION_RULES, RATION_MODE } from '../../game/modes/index.js';
 import {
@@ -427,6 +428,7 @@ describe('Ration save and reload', () => {
     // keys are absent rather than present-but-zero.
     delete save.state.breaksThisLevel;
     delete save.state.rationBreakHistory;
+    delete save.state.rationWindowCells;
     delete save.state.rationPurgeUsed;
     delete save.state.entropy;
     delete save.state.balancedLevels;
@@ -808,5 +810,115 @@ describe('Ration balanced streak bonus', () => {
     engine.state.balancedStreak = 5;
     engine.reconfigure(RATION_RULES);
     expect(engine.state.balancedStreak).toBe(0);
+  });
+});
+
+describe('Ration miss explanation', () => {
+  function missStep(steps: readonly PhysicsStep[]): BonusStep | undefined {
+    return steps.find((step): step is BonusStep => step.kind === StepKind.Bonus && step.bonusKind === 'imbalance');
+  }
+
+  test('a low miss reports the numbers and names the window discs still on the board', () => {
+    const rules = rationTestMode({ budget: 1, band: { center: 0.75, halfWidth: 0.25 } });
+    const engine = new GameEngine({
+      rules,
+      discFactory: numberedFactory(7, 7, 7, 7),
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+    const droppedId = engine.state.currentDisc.id;
+
+    const miss = missStep(engine.drop(0).steps);
+
+    expect(miss?.pointsAwarded).toBe(0);
+    expect(miss?.miss).toEqual({
+      total: 0, min: 1, max: 1, direction: 'low', entropyGain: 3, discIds: [droppedId],
+    });
+  });
+
+  test('a high miss reports the numbers and lists no discs, since they are already gone', () => {
+    const rules = rationTestMode({ budget: 1, band: { center: 0.25, halfWidth: 0.25 } });
+    const board = makeEmptyBoard();
+    placeDisc(board, 6, 0, makeDisc(3, DiscKind.Numbered));
+    placeDisc(board, 6, 1, makeDisc(3, DiscKind.Numbered));
+    const engine = new GameEngine({ rules });
+    engine.loadScriptedState({
+      rules,
+      board,
+      currentDisc: makeDisc(3, DiscKind.Numbered),
+      nextDisc: makeDisc(7, DiscKind.Numbered),
+      turnsRemaining: 1,
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+
+    const miss = missStep(engine.drop(2).steps);
+
+    expect(miss?.miss).toMatchObject({ total: 3, direction: 'high', discIds: [] });
+  });
+
+  test('a balanced check emits no miss', () => {
+    const rules = rationTestMode({ budget: 3, band: { center: 1, halfWidth: 1 } });
+    const engine = new GameEngine({
+      rules,
+      discFactory: numberedFactory(1, 1, 1, 1),
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+    engine.drop(0);
+    engine.drop(1);
+
+    expect(missStep(engine.drop(2).steps)).toBeUndefined();
+  });
+
+  test('the window discs trail the ledger: one id per entry, oldest dropped first', () => {
+    const rules = rationTestMode({
+      budget: 50, rollingWindowDrops: 2, checkpointDrops: 2, band: { center: 0, halfWidth: 5 },
+    });
+    const engine = new GameEngine({
+      rules,
+      discFactory: numberedFactory(7, 7, 7, 7),
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+    const dropped: number[] = [];
+    for (let lane = 0; lane < 3; lane++) {
+      dropped.push(engine.state.currentDisc.id);
+      engine.drop(lane);
+    }
+
+    expect(engine.state.rationBreakHistory).toHaveLength(2);
+    expect(engine.state.rationWindowDiscs).toEqual(dropped.slice(-2));
+  });
+
+  test('an exported save maps the window discs onto the loaded board, which has fresh ids', () => {
+    const rules = rationTestMode({
+      budget: 50, rollingWindowDrops: 3, checkpointDrops: 3, band: { center: 0, halfWidth: 5 },
+    });
+    const source = new GameEngine({ rules, seed: 11 });
+    for (const lane of [0, 2, 4, 6]) source.drop(lane);
+    const cellOf = (engine: GameEngine, id: number | null): [number, number] | null => {
+      for (let row = 0; row < engine.state.board.length; row++) {
+        const col = engine.state.board[row]!.findIndex(cell => cell?.id === id);
+        if (id !== null && col >= 0) return [row, col];
+      }
+      return null;
+    };
+
+    const save = source.exportSave({ savedAt: 1 });
+    const restored = new GameEngine({ rules, seed: 99 });
+    restored.loadSave(save, rules);
+
+    expect(save.state.rationWindowCells).toHaveLength(3);
+    expect(save.state.rationWindowCells!.some(cell => cell !== null)).toBe(true);
+    expect(restored.state.rationWindowDiscs).toHaveLength(3);
+    expect(restored.state.rationWindowDiscs.map(id => cellOf(restored, id)))
+      .toEqual(source.state.rationWindowDiscs.map(id => cellOf(source, id)));
+  });
+
+  test('a save whose window cells do not match its ledger is rejected', () => {
+    const rules = rationTestMode({ rollingWindowDrops: 3, checkpointDrops: 3 });
+    const source = new GameEngine({ rules, seed: 11 });
+    source.drop(0);
+    const save = source.exportSave({ savedAt: 1 });
+    save.state.rationWindowCells = [];
+
+    expect(() => new GameEngine({ rules, seed: 1 }).loadSave(save, rules)).toThrow('Invalid or incompatible save game');
   });
 });

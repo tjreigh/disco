@@ -39,6 +39,7 @@ describe('buildDebugReport', () => {
       entropy: 0,
       balancedLevels: 0,
       rationBreakHistory: [],
+      rationWindowDiscs: [],
       rationPurgeUsed: false,
       balancedStreak: 0,
     };
@@ -111,6 +112,7 @@ describe('buildDebugReport', () => {
       entropy: 0,
       balancedLevels: 0,
       rationBreakHistory: [],
+      rationWindowDiscs: [],
       rationPurgeUsed: false,
       balancedStreak: 0,
     };

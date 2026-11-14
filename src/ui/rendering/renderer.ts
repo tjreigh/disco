@@ -6,7 +6,7 @@ import {
   computeGravityVector, entryEdgeForAngle,
   offBoardEntryPosition, snapAngleToEightDirections,
 } from '../../game/gravity/settling.js';
-import type { GravityShiftCue, RichDiscAnimation, ScoreIndicator, ScorePopup } from './animation-types.js';
+import type { DiscFlash, GravityShiftCue, RichDiscAnimation, ScoreIndicator, ScorePopup } from './animation-types.js';
 import {
   DISC_COLORS,
   COLOR_BG, COLOR_GRID_CELL, COLOR_GRID_LINE,
@@ -162,6 +162,7 @@ export class Renderer {
     opponentCursor?: { col: number; disc: Disc } | null,
     activePlayerId?: string,
     rationLanes?: readonly RationLaneMarker[] | null,
+    discFlash?: DiscFlash | null,
   ): void {
     const { ctx } = this;
     // Build a set of disc IDs currently being animated. drawStaticDiscs uses
@@ -190,6 +191,7 @@ export class Renderer {
     // committed board, no separate staged-disc rendering needed.
     this.drawStaticDiscs(board, animations, animIds, rewind ?? null, activePlayerId);
     this.drawAnimatedDiscs(animations, activePlayerId);
+    if (discFlash) this.drawDiscFlash(discFlash, board);
     if (rewind) this.drawPendingFractures(rewind);
     // The shift-cue's edge glow draws on top of the board so the pulse is
     // visible while discs are still animating into their post-tilt positions.
@@ -522,6 +524,31 @@ export class Renderer {
         this.drawDisc(disc, cellCenterX(c) + offsetX, cellCenterY(r) + offsetY, discR(), alpha, 1, ownerIndicator);
       }
     }
+  }
+
+  // Rings the discs a Ration low miss left unbroken. Drawn wherever each disc sits
+  // on the board being shown, so a disc that was cleared or has not landed yet is
+  // simply skipped.
+  private drawDiscFlash(flash: DiscFlash, board: Board): void {
+    const { ctx } = this;
+    const ids = new Set(flash.discIds);
+    const radius = discR();
+    ctx.save();
+    ctx.strokeStyle = COLOR_RATION_OVER;
+    ctx.shadowColor = COLOR_RATION_OVER;
+    ctx.shadowBlur = Math.max(10, radius * 0.45) * flash.alpha;
+    ctx.lineWidth = Math.max(2.5, radius * 0.09);
+    ctx.globalAlpha = 0.25 + 0.75 * flash.alpha;
+    for (let r = 0; r < board.length; r++) {
+      for (let c = 0; c < board[r]!.length; c++) {
+        const disc = board[r]![c];
+        if (!disc || !ids.has(disc.id)) continue;
+        ctx.beginPath();
+        ctx.arc(cellCenterX(c), cellCenterY(r), radius * (1.02 + 0.08 * flash.alpha), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   }
 
   private drawPendingFractures(rewind: RewindVisualState): void {

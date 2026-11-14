@@ -18,6 +18,7 @@ import {
 import { pointsForStack } from './scoring/formulas.js';
 import { CLASSIC_RULES } from './modes/index.js';
 import {
+  rationBreakBand,
   rationEntropyGain,
   rationPassBonus,
   rationLevelJudgment,
@@ -166,6 +167,7 @@ export class GameEngine {
       turnsRemaining: turnsForLevel(this.rules.progression, 1),
       breaksThisLevel: 0,
       rationBreakHistory: [],
+      rationWindowDiscs: [],
       rationPurgeUsed: false,
       entropy: 0,
       balancedLevels: 0,
@@ -210,6 +212,9 @@ export class GameEngine {
         ...(rationRules(this.rules) ? {
           breaksThisLevel: this.state.breaksThisLevel,
           rationBreakHistory: this.state.rationBreakHistory,
+          // Disc ids are not saved (a loaded disc gets a fresh one), so the
+          // window's discs are saved as the cells they occupy now.
+          rationWindowCells: this.state.rationWindowDiscs.map(id => this.cellOfDisc(id)),
           rationPurgeUsed: this.state.rationPurgeUsed,
           entropy: this.state.entropy,
           balancedLevels: this.state.balancedLevels,
@@ -292,6 +297,13 @@ export class GameEngine {
     this.state.turnsRemaining = save.state.turnsRemaining;
     this.state.breaksThisLevel = save.state.breaksThisLevel ?? 0;
     this.state.rationBreakHistory = [...(save.state.rationBreakHistory ?? [])];
+    // The save stored each window disc as the cell it sat in; the loaded discs
+    // have fresh ids, so map the cells back onto them. A missing cell list (a
+    // legacy save) leaves every entry unknown.
+    this.state.rationWindowDiscs = this.state.rationBreakHistory.map((_, index) => {
+      const cell = save.state.rationWindowCells?.[index];
+      return cell ? board[cell[0]]?.[cell[1]]?.id ?? null : null;
+    });
     this.state.rationPurgeUsed = save.state.rationPurgeUsed ?? false;
     this.state.entropy = save.state.entropy ?? 0;
     this.state.balancedLevels = save.state.balancedLevels ?? 0;
@@ -551,6 +563,23 @@ export class GameEngine {
     return this.finishTurn(prepared.steps, boardBefore, trace);
   }
 
+  /** The `[row, col]` cell holding the disc with this id, or null if it is gone or unknown. */
+  private cellOfDisc(id: number | null): [number, number] | null {
+    if (id === null) return null;
+    for (let row = 0; row < this.state.board.length; row++) {
+      const col = this.state.board[row]!.findIndex(cell => cell?.id === id);
+      if (col >= 0) return [row, col];
+    }
+    return null;
+  }
+
+  /** Ids of the discs dropped during the current Ration window that are still on the board. */
+  private windowDiscsOnBoard(): number[] {
+    const onBoard = new Set<number>();
+    for (const row of this.state.board) for (const cell of row) if (cell) onBoard.add(cell.id);
+    return this.state.rationWindowDiscs.filter((id): id is number => id !== null && onBoard.has(id));
+  }
+
   // Shared turn-resolution tail for drop() and commitTilt(): both have
   // already produced the entry steps (a disc placed and/or the board
   // resettled) on this.state.board — from here on, push/level/score/
@@ -637,8 +666,10 @@ export class GameEngine {
       this.state.breaksThisLevel += stackSize;
       if (this.state.dropCount > ration.warmupDrops) {
         this.state.rationBreakHistory.push(stackSize);
+        this.state.rationWindowDiscs.push(this.state.currentDisc.id);
         if (this.state.rationBreakHistory.length > ration.rollingWindowDrops) {
           this.state.rationBreakHistory.shift();
+          this.state.rationWindowDiscs.shift();
         }
       }
     }
@@ -660,10 +691,11 @@ export class GameEngine {
       && this.state.rationBreakHistory.length === ration.rollingWindowDrops
       && this.state.dropCount % ration.checkpointDrops === 0;
     if (rationCheckpoint) {
+      const windowBreaks = this.state.rationBreakHistory.reduce((total, breaks) => total + breaks, 0);
       const judgment = rationLevelJudgment(
         ration,
         this.state.level,
-        this.state.rationBreakHistory.reduce((total, breaks) => total + breaks, 0),
+        windowBreaks,
         ration.rollingWindowDrops,
       );
       if (judgment.balanced) {
@@ -686,8 +718,24 @@ export class GameEngine {
       } else {
         this.state.balancedStreak = 0;
         const gained = rationEntropyGain(ration, judgment.deviation);
+        const entropyBefore = this.state.entropy;
         this.state.entropy = Math.min(ration.entropyThreshold, this.state.entropy + gained);
         if (this.state.entropy >= ration.entropyThreshold) imbalanceGameOver = true;
+        const band = rationBreakBand(ration, this.state.level, ration.rollingWindowDrops);
+        const direction = windowBreaks < band.minBreaks ? 'low' : 'high';
+        steps.push({
+          kind: StepKind.Bonus,
+          bonusKind: 'imbalance',
+          pointsAwarded: 0,
+          miss: {
+            total: windowBreaks,
+            min: band.minBreaks,
+            max: band.maxBreaks,
+            direction,
+            entropyGain: this.state.entropy - entropyBefore,
+            discIds: direction === 'low' ? this.windowDiscsOnBoard() : [],
+          },
+        });
       }
     }
     if (levelComplete && !pushOverflow) {
@@ -848,6 +896,7 @@ export class GameEngine {
     this.state.turnsRemaining = options.turnsRemaining ?? this.state.turnsPerLevel;
     this.state.breaksThisLevel = options.breaksThisLevel ?? 0;
     this.state.rationBreakHistory = [...(options.rationBreakHistory ?? [])];
+    this.state.rationWindowDiscs = this.state.rationBreakHistory.map(() => null);
     this.state.rationPurgeUsed = options.rationPurgeUsed ?? false;
     this.state.entropy = options.entropy ?? 0;
     this.state.balancedLevels = options.balancedLevels ?? 0;
@@ -1019,6 +1068,7 @@ export class GameEngine {
     // fresh counters; a future combined mode would snapshot them on the checkpoint.
     this.state.breaksThisLevel = 0;
     this.state.rationBreakHistory = [];
+    this.state.rationWindowDiscs = [];
     this.state.rationPurgeUsed = false;
     this.state.entropy = 0;
     this.state.balancedLevels = 0;
@@ -1041,6 +1091,7 @@ export class GameEngine {
     this.state.turnsRemaining = this.state.turnsPerLevel;
     this.state.breaksThisLevel = 0;
     this.state.rationBreakHistory = [];
+    this.state.rationWindowDiscs = [];
     this.state.rationPurgeUsed = false;
     this.state.entropy = 0;
     this.state.balancedLevels = 0;

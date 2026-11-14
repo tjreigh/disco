@@ -2,13 +2,14 @@ import type { PhysicsStep } from '../../game/events.js';
 import { StepKind } from '../../game/events.js';
 import { DROP_MS_PER_ROW, FLASH_MS, CLEAR_MS, FALL_MS_PER_ROW, REVEAL_MS, PUSH_MS, gridDistance } from '../../game/animation-timing.js';
 import type { Disc, GridPos } from '../../game/model.js';
-import type { RichDiscAnimation, GravityShiftCue, ScoreIndicator, ScorePopup } from './animation-types.js';
+import type { RichDiscAnimation, DiscFlash, GravityShiftCue, ScoreIndicator, ScorePopup } from './animation-types.js';
 import { AnimPhase } from './animation-types.js';
 import { cellCenterY, cellCenterX, gridRows, gridCols } from './layout.js';
 
 const SCORE_POPUP_MS = 800;
 const SCORE_INDICATOR_MS = 1_100;
 const GRAVITY_SHIFT_MS = 550;
+const DISC_FLASH_MS = 1_600;
 
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
@@ -465,4 +466,17 @@ export function tickGravityShiftCue(
     angle: cue.fromAngle + delta * t,
     alpha: Math.sin(progress * Math.PI),
   };
+}
+
+/** Starts a pulse around the given discs; see {@link DiscFlash}. */
+export function spawnDiscFlash(discIds: readonly number[], now: DOMHighResTimeStamp): DiscFlash {
+  return { discIds, startTime: now, duration: DISC_FLASH_MS, progress: 0, alpha: 0 };
+}
+
+/** Advances the flash's two-pulse alpha; returns `null` once expired. */
+export function tickDiscFlash(flash: DiscFlash | null, now: DOMHighResTimeStamp): DiscFlash | null {
+  if (!flash) return null;
+  const progress = Math.min(1, (now - flash.startTime) / flash.duration);
+  if (progress >= 1) return null;
+  return { ...flash, progress, alpha: Math.abs(Math.sin(progress * Math.PI * 2)) };
 }

@@ -402,6 +402,7 @@ export class SharedBoardGame {
         turnsRemaining: view.turnsRemaining,
         breaksThisLevel: 0,
         rationBreakHistory: [],
+        rationWindowDiscs: [],
         rationPurgeUsed: false,
         entropy: 0,
         balancedLevels: 0,

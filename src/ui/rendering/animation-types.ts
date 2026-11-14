@@ -74,3 +74,19 @@ export interface GravityShiftCue {
   angle: number;
   alpha: number;
 }
+
+/**
+ * A pulsing ring around the discs a Ration miss left unbroken.
+ *
+ * @remarks
+ * Independent of {@link AnimationQueue}, like {@link GravityShiftCue}. It names discs by id
+ * and is drawn wherever those discs currently sit, so a disc that moves or is cleared while
+ * the ring is up is followed or simply no longer drawn. `alpha` is two sine pulses.
+ */
+export interface DiscFlash {
+  discIds: readonly number[];
+  startTime: number;
+  duration: number;
+  progress: number;
+  alpha: number;
+}

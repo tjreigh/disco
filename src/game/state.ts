@@ -67,6 +67,13 @@ export interface GameState {
   breaksThisLevel: number;
   /** Per-drop breaks in Ration's current rolling ledger, oldest to newest. */
   rationBreakHistory: number[];
+  /**
+   * Id of the disc the player dropped on each ledger entry, parallel to
+   * `rationBreakHistory`. `null` when the id is unknown (a legacy save, or a
+   * scripted ledger); a disc that has since been cleared simply no longer
+   * appears on the board.
+   */
+  rationWindowDiscs: (number | null)[];
   /** Whether this level's single Ration Purge has already been used. */
   rationPurgeUsed: boolean;
   /** Ration imbalance meter; the run ends when this reaches the mode threshold. */
