@@ -62,6 +62,12 @@ export interface GameHudState {
     locked: number;
     /** Breaks in the window now that roll off before the next check. */
     leaving: number;
+    /** Break count of each drop still counting at the next check, oldest first. */
+    lockedDrops: readonly number[];
+    /** Break count of each drop that rolls off before the next check, oldest first. */
+    leavingDrops: readonly number[];
+    /** What the previous check decided, held until the next one; null before the first. */
+    lastCheck: { result: 'balanced' | 'low' | 'high'; total: number } | null;
     minBreaks: number;
     maxBreaks: number;
     /** Breaks the drops up to the next check must supply, lower bound already clamped to 0. */
@@ -159,6 +165,8 @@ export class GameHud {
   private entropyRenderKey = '';
   private lastEntropy: number | undefined;
   private rationFeedbackTimer = 0;
+  private segmentFeedbackTimer = 0;
+  private segmentsRenderKey = '';
 
   constructor(container?: HTMLElement | null) {
     const fragment = cloneTemplate('tpl-game-hud');
@@ -334,6 +342,8 @@ export class GameHud {
     } else {
       this.ration.hidden = true;
       delete this.ration.dataset.status;
+      delete this.ration.dataset.lastCheck;
+      this.segmentsRenderKey = '';
       this.ration.classList.remove('game-hud__ration--recovered', 'game-hud__ration--imbalanced');
       this.entropyValue.textContent = '';
       this.entropyRenderKey = '';
@@ -352,6 +362,7 @@ export class GameHud {
 
   destroy(): void {
     window.clearTimeout(this.rationFeedbackTimer);
+    window.clearTimeout(this.segmentFeedbackTimer);
     this.root.remove();
   }
 
@@ -418,6 +429,9 @@ export class GameHud {
     const {
       locked,
       leaving,
+      lockedDrops,
+      leavingDrops,
+      lastCheck,
       minBreaks,
       maxBreaks,
       needMin,
@@ -447,7 +461,15 @@ export class GameHud {
     this.rationLeaving.style.width = `${Math.max(0, leavingEnd - lockedEnd)}%`;
     this.rationMarker.style.left = `${lockedEnd}%`;
     this.rationOverflow.hidden = locked <= scale;
-    this.rationLabel.textContent = `BALANCE · ${windowDrops}`;
+    // A miss stays on the bar until the next check, so a window that just failed
+    // cannot read as healthy while its oldest drops are about to roll off.
+    const missed = lastCheck && lastCheck.result !== 'balanced' ? lastCheck : null;
+    if (missed) this.ration.dataset.lastCheck = missed.result;
+    else delete this.ration.dataset.lastCheck;
+    this.rationLabel.textContent = missed
+      ? `LAST CHECK · ${missed.result === 'high' ? 'TOO MANY' : 'TOO FEW'}`
+      : `BALANCE · ${windowDrops}`;
+    this.renderRationSegments(lockedDrops, leavingDrops);
     // Nothing rolling off means the plain total is the whole story.
     this.rationReadout.textContent = `${leaving > 0 ? `${locked} + ${leaving}` : locked} / ${minBreaks}–${maxBreaks}`;
     const buildingWindow = windowProgress < windowDrops;
@@ -508,18 +530,22 @@ export class GameHud {
     this.ration.dataset.status = status;
     this.ration.setAttribute(
       'aria-label',
-      `${spoken} Of the ${windowDrops}-drop window, ${locked} breaks stay and ${leaving} roll off before the check; target ${minBreaks} to ${maxBreaks}.`
+      `${spoken} ${
+        missed
+          ? `The last check missed: ${missed.total} breaks, ${missed.result === 'high' ? 'too many' : 'too few'}. `
+          : ''
+      }Of the ${windowDrops}-drop window, ${locked} breaks stay and ${leaving} roll off before the check; target ${minBreaks} to ${maxBreaks}.`
       + `${ration.streak > 0 ? ` Balanced streak ${ration.streak}.` : ''} Entropy ${entropy} of ${entropyThreshold}. A balanced checkpoint recovers ${
         entropyRecoveryPerLevel
       }; a missed checkpoint adds ${entropyMissBase} to ${maxEntropyGainPerLevel} entropy.`,
     );
     this.renderEntropyPips(entropy, entropyThreshold);
-    this.renderEntropyTransition(entropy);
+    this.renderEntropyTransition(entropy, missed?.result === 'high');
     this.ration.hidden = false;
   }
 
   /** Pulse the Ration cluster when a level judgment moves the entropy meter. */
-  private renderEntropyTransition(entropy: number): void {
+  private renderEntropyTransition(entropy: number, highMiss: boolean): void {
     const previous = this.lastEntropy;
     this.lastEntropy = entropy;
     if (previous === undefined || entropy === previous) return;
@@ -533,6 +559,40 @@ export class GameHud {
     this.rationFeedbackTimer = window.setTimeout(() => {
       this.ration.classList.remove('game-hud__ration--recovered', 'game-hud__ration--imbalanced');
     }, 700);
+    if (highMiss && entropy > previous) this.pulseLargestSegments();
+  }
+
+  /** One segment per drop, as wide as its breaks; drops that broke nothing have no width to draw. */
+  private renderRationSegments(lockedDrops: readonly number[], leavingDrops: readonly number[]): void {
+    const key = `${lockedDrops.join(',')}|${leavingDrops.join(',')}`;
+    if (key === this.segmentsRenderKey) return;
+    this.segmentsRenderKey = key;
+    const fill = (container: HTMLElement, drops: readonly number[]): void => {
+      container.replaceChildren(...drops.filter(breaks => breaks > 0).map((breaks) => {
+        const segment = document.createElement('i');
+        segment.className = 'game-hud__ration-segment';
+        segment.dataset.breaks = String(breaks);
+        segment.style.flexGrow = String(breaks);
+        return segment;
+      }));
+    };
+    fill(this.rationLocked, lockedDrops);
+    fill(this.rationLeaving, leavingDrops);
+  }
+
+  /** After a too-many miss, flash the drops that broke the most: those are what pushed the total over. */
+  private pulseLargestSegments(): void {
+    const segments = Array.from(this.ration.querySelectorAll<HTMLElement>('.game-hud__ration-segment'));
+    const largest = Math.max(0, ...segments.map(segment => Number(segment.dataset.breaks)));
+    window.clearTimeout(this.segmentFeedbackTimer);
+    for (const segment of segments) {
+      segment.classList.toggle('game-hud__ration-segment--hot', Number(segment.dataset.breaks) === largest);
+    }
+    this.segmentFeedbackTimer = window.setTimeout(() => {
+      for (const segment of this.ration.querySelectorAll('.game-hud__ration-segment--hot')) {
+        segment.classList.remove('game-hud__ration-segment--hot');
+      }
+    }, 1500);
   }
 
   private renderEntropyPips(entropy: number, threshold: number): void {

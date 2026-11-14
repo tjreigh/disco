@@ -1,6 +1,6 @@
 import type { Board, Disc, GridPos } from './model.js';
 import type { GameRulesConfig } from './modes/mode.js';
-import type { GameState } from './state.js';
+import type { GameState, RationLastCheck } from './state.js';
 import { GamePhase } from './state.js';
 import type { PhysicsStep } from './events.js';
 import { StepKind } from './events.js';
@@ -90,6 +90,7 @@ export interface ScriptedGameStateOptions {
   /** Ration-mode scripted scenarios only. */
   breaksThisLevel?: number;
   rationBreakHistory?: readonly number[];
+  rationLastCheck?: RationLastCheck | null;
   rationPurgeUsed?: boolean;
   entropy?: number;
   balancedLevels?: number;
@@ -168,6 +169,7 @@ export class GameEngine {
       breaksThisLevel: 0,
       rationBreakHistory: [],
       rationWindowDiscs: [],
+      rationLastCheck: null,
       rationPurgeUsed: false,
       entropy: 0,
       balancedLevels: 0,
@@ -215,6 +217,7 @@ export class GameEngine {
           // Disc ids are not saved (a loaded disc gets a fresh one), so the
           // window's discs are saved as the cells they occupy now.
           rationWindowCells: this.state.rationWindowDiscs.map(id => this.cellOfDisc(id)),
+          ...(this.state.rationLastCheck ? { rationLastCheck: { ...this.state.rationLastCheck } } : {}),
           rationPurgeUsed: this.state.rationPurgeUsed,
           entropy: this.state.entropy,
           balancedLevels: this.state.balancedLevels,
@@ -304,6 +307,7 @@ export class GameEngine {
       const cell = save.state.rationWindowCells?.[index];
       return cell ? board[cell[0]]?.[cell[1]]?.id ?? null : null;
     });
+    this.state.rationLastCheck = save.state.rationLastCheck ? { ...save.state.rationLastCheck } : null;
     this.state.rationPurgeUsed = save.state.rationPurgeUsed ?? false;
     this.state.entropy = save.state.entropy ?? 0;
     this.state.balancedLevels = save.state.balancedLevels ?? 0;
@@ -699,6 +703,7 @@ export class GameEngine {
         ration.rollingWindowDrops,
       );
       if (judgment.balanced) {
+        this.state.rationLastCheck = { result: 'balanced', total: windowBreaks };
         steps.push({
           kind: StepKind.Bonus,
           bonusKind: 'balanced',
@@ -723,6 +728,7 @@ export class GameEngine {
         if (this.state.entropy >= ration.entropyThreshold) imbalanceGameOver = true;
         const band = rationBreakBand(ration, this.state.level, ration.rollingWindowDrops);
         const direction = windowBreaks < band.minBreaks ? 'low' : 'high';
+        this.state.rationLastCheck = { result: direction, total: windowBreaks };
         steps.push({
           kind: StepKind.Bonus,
           bonusKind: 'imbalance',
@@ -897,6 +903,7 @@ export class GameEngine {
     this.state.breaksThisLevel = options.breaksThisLevel ?? 0;
     this.state.rationBreakHistory = [...(options.rationBreakHistory ?? [])];
     this.state.rationWindowDiscs = this.state.rationBreakHistory.map(() => null);
+    this.state.rationLastCheck = options.rationLastCheck ? { ...options.rationLastCheck } : null;
     this.state.rationPurgeUsed = options.rationPurgeUsed ?? false;
     this.state.entropy = options.entropy ?? 0;
     this.state.balancedLevels = options.balancedLevels ?? 0;
@@ -1069,6 +1076,7 @@ export class GameEngine {
     this.state.breaksThisLevel = 0;
     this.state.rationBreakHistory = [];
     this.state.rationWindowDiscs = [];
+    this.state.rationLastCheck = null;
     this.state.rationPurgeUsed = false;
     this.state.entropy = 0;
     this.state.balancedLevels = 0;
@@ -1092,6 +1100,7 @@ export class GameEngine {
     this.state.breaksThisLevel = 0;
     this.state.rationBreakHistory = [];
     this.state.rationWindowDiscs = [];
+    this.state.rationLastCheck = null;
     this.state.rationPurgeUsed = false;
     this.state.entropy = 0;
     this.state.balancedLevels = 0;

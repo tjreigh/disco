@@ -1,7 +1,7 @@
 # Ration: explain why entropy rose
 
-**Status: commit 1 implemented in the working tree, uncommitted (the user handles commits).
-Commit 2 (segmented bar) not started.** Scope: Ration solo only.
+**Status: commit 1 landed (`f56a9ba`). Commit 2 (segmented bar) implemented in the working tree,
+uncommitted (the user handles commits).** Scope: Ration solo only.
 
 Where it lives: `BonusStep.miss` / `'imbalance'` in `src/game/events.ts`; `rationWindowDiscs` in
 `state.ts` and `engine.ts` (`windowDiscsOnBoard`, `cellOfDisc`); `rationWindowCells` in `save.ts`;
@@ -52,7 +52,40 @@ breaks over the last 12 drops falling outside the band; no single disc is "the o
   checked: a high miss in the browser, 390px width, a reloaded save mid-window.
 
 ## Open
-- Reported by the user, not yet reproduced: after an entropy miss the BALANCE bar's overlay still
-  looks healthy. Look at it before or during commit 2; do not assume the segmented bar fixes it.
 - Existing e2e failures unrelated to this work: `home.spec.ts` and `pwa.spec.ts` still expect 4
   mode cards (Ration made it 5).
+
+## Commit 2: segmented bar (implemented)
+
+### The bug it also fixes (reproduced with the real `rationForecast`)
+The bar's colour and readout judge only `locked`, the newest drops that are still in the window at
+the next check. Right after a check, 6 drops are locked and 6 roll off. A window of
+`[1,0,1,1,0,1,3,4,3,3,2,3]` (22 breaks, a high miss against 12-19) shows `18 + 4 / 12-19`: 18 is
+inside the band, so the bar went green straight after a miss. The fix is a held miss (below), not
+the segments themselves.
+
+### Design (chosen by the user)
+- Each drop is a segment as wide as its breaks, so the band still reads against total breaks. Drops
+  that broke nothing have no width. Locked drops come first, then the hatched leaving drops.
+- `GameState.rationLastCheck` (`{ result: 'balanced' | 'low' | 'high', total }`) holds what the last
+  check decided until the next one. Saved as optional `rationLastCheck`; old saves load as null.
+- While the last check was a miss the fill is red, the card border is red, and the label reads
+  `LAST CHECK · TOO MANY` / `TOO FEW` (the label is hidden at 420px and below by the existing rule;
+  the red fill and the spoken summary still carry it). The marker keeps the status colour of the
+  locked part on purpose: it is the current standing, not the last result.
+- After a too-many miss the largest segments pulse for about 1.5s. A too-few miss pulses nothing in
+  the bar (its board rings are commit 1).
+- `RationForecast.leavingDrops` says how many of the oldest ledger entries roll off.
+
+### Known timing quirk (existing, not introduced here)
+The HUD reads engine state, which is already final when the drop is accepted, so the bar's red tint
+and the segment pulse appear at the drop, about a second before the popup and board rings reach the
+check step in the animation.
+
+### Verified
+- `game-hud.test.ts`: segments per group, held-miss tint on the exact 22-break window above, label
+  and spoken summary, pulse on the largest segments only on a high miss and only when entropy rises.
+- `ration.test.ts`: last-check values for low, high, balanced and between checks, save round trip,
+  malformed save rejected, restart clears it, forecast drop split.
+- Browser, seeded run, after the first check at 1000px and 390px: red segmented bar, held after the
+  next drop. NOT checked in a browser: the high-miss pulse (unit-tested only).

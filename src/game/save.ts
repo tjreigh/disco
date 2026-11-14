@@ -39,6 +39,8 @@ export interface SavedGameState {
    * disc gets a fresh id.
    */
   rationWindowCells?: ([number, number] | null)[];
+  /** What the latest Ration check decided; absent before the first check. */
+  rationLastCheck?: { result: 'balanced' | 'low' | 'high'; total: number };
   rationPurgeUsed?: boolean;
   entropy?: number;
   balancedLevels?: number;
@@ -219,11 +221,18 @@ function isWindowCell(value: unknown, rules: GameRulesConfig): value is [number,
     && isNonNegativeInteger(value[1]) && value[1] < rules.board.cols;
 }
 
+function isLastCheck(value: unknown): value is { result: 'balanced' | 'low' | 'high'; total: number } {
+  return isObject(value)
+    && hasOnlyKeys(value, ['result', 'total'], [])
+    && (value.result === 'balanced' || value.result === 'low' || value.result === 'high')
+    && isNonNegativeInteger(value.total);
+}
+
 function parseState(value: unknown, rules: GameRulesConfig, allowGameOver = false): SavedGameState | null {
   if (!isObject(value) || !hasOnlyKeys(value, [
     'phase', 'board', 'cursorCol', 'score', 'dropCount', 'level',
     'turnsPerLevel', 'turnsRemaining',
-  ], ['gravity', 'breaksThisLevel', 'rationBreakHistory', 'rationWindowCells', 'rationPurgeUsed', 'entropy', 'balancedLevels', 'balancedStreak'])) return null;
+  ], ['gravity', 'breaksThisLevel', 'rationBreakHistory', 'rationWindowCells', 'rationLastCheck', 'rationPurgeUsed', 'entropy', 'balancedLevels', 'balancedStreak'])) return null;
   if ((value.phase !== 'waiting' && (!allowGameOver || value.phase !== 'game-over'))
     || !isNonNegativeInteger(value.cursorCol)
     || !isNonNegativeInteger(value.score)
@@ -241,6 +250,7 @@ function parseState(value: unknown, rules: GameRulesConfig, allowGameOver = fals
         || !Array.isArray(value.rationBreakHistory)
         || value.rationWindowCells.length !== value.rationBreakHistory.length
         || value.rationWindowCells.some(cell => cell !== null && !isWindowCell(cell, rules))))
+    || (value.rationLastCheck !== undefined && !isLastCheck(value.rationLastCheck))
     || (value.rationPurgeUsed !== undefined && typeof value.rationPurgeUsed !== 'boolean')
     || (value.entropy !== undefined && !isNonNegativeInteger(value.entropy))
     || (value.balancedLevels !== undefined && !isNonNegativeInteger(value.balancedLevels))
@@ -256,6 +266,9 @@ function parseState(value: unknown, rules: GameRulesConfig, allowGameOver = fals
     ...(value.rationBreakHistory !== undefined ? { rationBreakHistory: [...value.rationBreakHistory] } : {}),
     ...(value.rationWindowCells !== undefined
       ? { rationWindowCells: value.rationWindowCells.map(cell => cell === null ? null : [cell[0], cell[1]] as [number, number]) }
+      : {}),
+    ...(value.rationLastCheck !== undefined
+      ? { rationLastCheck: { result: value.rationLastCheck.result, total: value.rationLastCheck.total } }
       : {}),
     ...(value.rationPurgeUsed !== undefined ? { rationPurgeUsed: value.rationPurgeUsed } : {}),
     ...(value.entropy !== undefined ? { entropy: value.entropy } : {}),

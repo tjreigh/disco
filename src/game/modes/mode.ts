@@ -625,6 +625,8 @@ export interface RationForecast {
   readonly building: boolean;
   readonly locked: number;
   readonly leaving: number;
+  /** How many of the oldest ledger entries make up `leaving`; the newest `length - leavingDrops` make up `locked`. */
+  readonly leavingDrops: number;
   readonly need: { readonly min: number; readonly max: number };
   /** The level in force when the check runs. */
   readonly level: number;
@@ -657,6 +659,7 @@ export function rationForecast(
     building: length < window,
     locked,
     leaving: total - locked,
+    leavingDrops: Math.max(0, length - keep),
     need: { min: Math.max(0, minBreaks - locked), max: maxBreaks - locked },
     level,
     doomed: maxBreaks - locked < 0,

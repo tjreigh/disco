@@ -403,6 +403,7 @@ export class SharedBoardGame {
         breaksThisLevel: 0,
         rationBreakHistory: [],
         rationWindowDiscs: [],
+        rationLastCheck: null,
         rationPurgeUsed: false,
         entropy: 0,
         balancedLevels: 0,

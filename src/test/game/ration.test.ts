@@ -922,3 +922,79 @@ describe('Ration miss explanation', () => {
     expect(() => new GameEngine({ rules, seed: 1 }).loadSave(save, rules)).toThrow('Invalid or incompatible save game');
   });
 });
+
+describe('Ration last check', () => {
+  test('starts empty and records each check as balanced, low or high, holding it between checks', () => {
+    const rules = rationTestMode({ budget: 50, rollingWindowDrops: 2, checkpointDrops: 2, band: { center: 1, halfWidth: 0.5 } });
+    const engine = new GameEngine({
+      rules,
+      discFactory: numberedFactory(7, 7, 7, 7),
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+    expect(engine.state.rationLastCheck).toBeNull();
+
+    engine.drop(0);
+    expect(engine.state.rationLastCheck).toBeNull(); // the window is not full yet, so no check
+    engine.drop(1);
+    expect(engine.state.rationLastCheck).toEqual({ result: 'low', total: 0 }); // 0 breaks against 1-3
+    engine.drop(2);
+    expect(engine.state.rationLastCheck).toEqual({ result: 'low', total: 0 }); // held: next check is a drop away
+  });
+
+  test('records a high miss and a balanced pass', () => {
+    const high = rationTestMode({ budget: 1, band: { center: 0.25, halfWidth: 0.25 } });
+    const board = makeEmptyBoard();
+    placeDisc(board, 6, 0, makeDisc(3, DiscKind.Numbered));
+    placeDisc(board, 6, 1, makeDisc(3, DiscKind.Numbered));
+    const engine = new GameEngine({ rules: high });
+    engine.loadScriptedState({
+      rules: high,
+      board,
+      currentDisc: makeDisc(3, DiscKind.Numbered),
+      nextDisc: makeDisc(7, DiscKind.Numbered),
+      turnsRemaining: 1,
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+    engine.drop(2);
+    expect(engine.state.rationLastCheck).toEqual({ result: 'high', total: 3 });
+
+    const balanced = rationTestMode({ budget: 3, band: { center: 1, halfWidth: 1 } });
+    const passing = new GameEngine({
+      rules: balanced,
+      discFactory: numberedFactory(1, 1, 1, 1),
+      crackedDiscFactory: quietCrackedFactory(),
+    });
+    passing.drop(0);
+    expect(passing.state.rationLastCheck).toEqual({ result: 'balanced', total: 1 });
+  });
+
+  test('survives a save, resets on restart, and a malformed one is rejected', () => {
+    const rules = rationTestMode({ budget: 50, rollingWindowDrops: 2, checkpointDrops: 2, band: { center: 1, halfWidth: 0.5 } });
+    const source = new GameEngine({ rules, seed: 3 });
+    source.drop(0);
+    source.drop(1);
+    expect(source.state.rationLastCheck).not.toBeNull();
+
+    const save = source.exportSave({ savedAt: 1 });
+    const restored = new GameEngine({ rules, seed: 9 });
+    restored.loadSave(save, rules);
+    expect(restored.state.rationLastCheck).toEqual(source.state.rationLastCheck);
+
+    const broken = structuredClone(save);
+    (broken.state as { rationLastCheck?: unknown }).rationLastCheck = { result: 'maybe', total: 1 };
+    expect(() => new GameEngine({ rules, seed: 1 }).loadSave(broken, rules)).toThrow('Invalid or incompatible save game');
+
+    restored.restart();
+    expect(restored.state.rationLastCheck).toBeNull();
+  });
+
+  test('the forecast splits the ledger into the oldest drops that roll off and the newest that stay', () => {
+    const ration = RATION_RULES.ration!;
+    const history = [1, 0, 1, 1, 0, 1, 3, 4, 3, 3, 2, 3];
+    const forecast = rationForecast(ration, 1, history, 30);
+
+    expect(forecast.leavingDrops).toBe(6);
+    expect(history.slice(0, forecast.leavingDrops).reduce((a, b) => a + b, 0)).toBe(forecast.leaving);
+    expect(history.slice(forecast.leavingDrops).reduce((a, b) => a + b, 0)).toBe(forecast.locked);
+  });
+});

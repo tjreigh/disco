@@ -34,6 +34,13 @@ export interface ParadoxState {
   instability: number;
 }
 
+/** The outcome of one Ration check: how the window's total fell against the band. */
+export interface RationLastCheck {
+  result: 'balanced' | 'low' | 'high';
+  /** Breaks across the window when it was judged. */
+  total: number;
+}
+
 export interface GameState {
   /** Seed controlling both deterministic disc-generation streams. */
   generationSeed: number;
@@ -74,6 +81,11 @@ export interface GameState {
    * appears on the board.
    */
   rationWindowDiscs: (number | null)[];
+  /**
+   * What the most recent Ration check decided, kept until the next check so the
+   * HUD can keep showing a miss. `null` before the first check of a run.
+   */
+  rationLastCheck: RationLastCheck | null;
   /** Whether this level's single Ration Purge has already been used. */
   rationPurgeUsed: boolean;
   /** Ration imbalance meter; the run ends when this reaches the mode threshold. */

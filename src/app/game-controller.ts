@@ -991,6 +991,9 @@ export class SoloSessionController {
           ration: {
             locked: forecast.locked,
             leaving: forecast.leaving,
+            leavingDrops: this.state.rationBreakHistory.slice(0, forecast.leavingDrops),
+            lockedDrops: this.state.rationBreakHistory.slice(forecast.leavingDrops),
+            lastCheck: this.state.rationLastCheck,
             minBreaks,
             maxBreaks,
             needMin: forecast.need.min,

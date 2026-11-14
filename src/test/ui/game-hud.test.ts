@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { GameHud } from '../../ui/game-hud.js';
 import { GamePhase } from '../../game/state.js';
 import { DiscKind } from '../../game/model.js';
@@ -154,7 +154,9 @@ describe('GameHud', () => {
     };
     // A full 29-drop window, band 23-27, 3 drops to the next check.
     const ration = {
-      locked: 17, leaving: 6, minBreaks: 23, maxBreaks: 27, needMin: 6, needMax: 10,
+      locked: 17, leaving: 6,
+      lockedDrops: [5, 0, 4, 3, 5], leavingDrops: [2, 0, 4], lastCheck: null,
+      minBreaks: 23, maxBreaks: 27, needMin: 6, needMax: 10,
       windowDrops: 29, windowProgress: 29, warmupLeft: 0, dropsUntilCheck: 3, doomed: false,
       laneHints: true,
       streak: 0,
@@ -524,5 +526,88 @@ describe('GameHud', () => {
     expect(pips.children).toHaveLength(22);
     expect(hud.root.querySelectorAll('.game-hud__pip--remaining')).toHaveLength(13);
     expect(hud.root.querySelectorAll('.game-hud__pip--placeholder')).toHaveLength(0);
+  });
+
+  describe('Ration per-drop segments and the held miss', () => {
+    const base = {
+      phase: GamePhase.WaitingForDrop, score: 0,
+      currentDisc: disc(3), nextDisc: disc(4),
+      level: 1, initialTurnsPerLevel: 15, turnsPerLevel: 15, turnsRemaining: 10,
+      hasGravity: false,
+    };
+    // The window that just missed high: 22 breaks against 12-19, six drops to the next check.
+    const ration = {
+      locked: 18, leaving: 4,
+      lockedDrops: [3, 4, 3, 3, 2, 3], leavingDrops: [1, 0, 1, 1, 0, 1],
+      lastCheck: null as { result: 'balanced' | 'low' | 'high'; total: number } | null,
+      minBreaks: 12, maxBreaks: 19, needMin: 0, needMax: 1,
+      windowDrops: 12, windowProgress: 12, warmupLeft: 0, dropsUntilCheck: 6, doomed: false,
+      laneHints: true, streak: 0, laneResult: null,
+      entropy: 0, entropyThreshold: 6,
+      entropyRecoveryPerLevel: 2, entropyMissBase: 1, maxEntropyGainPerLevel: 1,
+    };
+    const segments = (hud: GameHud, ref: string): number[] =>
+      Array.from(hud.root.querySelectorAll<HTMLElement>(`[data-ui-ref="${ref}"] .game-hud__ration-segment`))
+        .map(segment => Number(segment.dataset.breaks));
+
+    test('draws one segment per drop that broke something, oldest first, in each group', () => {
+      const hud = new GameHud();
+      hud.render({ ...base, ration });
+
+      expect(segments(hud, 'ration-locked')).toEqual([3, 4, 3, 3, 2, 3]);
+      expect(segments(hud, 'ration-leaving')).toEqual([1, 1, 1, 1]);
+      const widest = hud.root.querySelector<HTMLElement>('[data-breaks="4"]')!;
+      expect(widest.style.flexGrow).toBe('4');
+    });
+
+    test('a held miss turns the bar red even when the locked part sits inside the band', () => {
+      const hud = new GameHud();
+      const card = hud.root.querySelector<HTMLElement>('.game-hud__ration')!;
+      hud.render({ ...base, ration });
+      // Without the held miss the locked 18 is inside 12-19, so the bar reads as balanced.
+      expect(card.dataset.status).toBe('balanced');
+      expect(card.dataset.lastCheck).toBeUndefined();
+
+      hud.render({ ...base, ration: { ...ration, lastCheck: { result: 'high', total: 22 } } });
+
+      expect(card.dataset.lastCheck).toBe('high');
+      expect(card.querySelector('.game-hud__ration-label')?.textContent).toBe('LAST CHECK · TOO MANY');
+      expect(card.getAttribute('aria-label')).toContain('The last check missed: 22 breaks, too many.');
+
+      hud.render({ ...base, ration: { ...ration, lastCheck: { result: 'low', total: 9 } } });
+      expect(card.querySelector('.game-hud__ration-label')?.textContent).toBe('LAST CHECK · TOO FEW');
+
+      hud.render({ ...base, ration: { ...ration, lastCheck: { result: 'balanced', total: 15 } } });
+      expect(card.dataset.lastCheck).toBeUndefined();
+      expect(card.querySelector('.game-hud__ration-label')?.textContent).toBe('BALANCE · 12');
+    });
+
+    test('a too-many miss pulses only the largest drops, and only when entropy rises', () => {
+      vi.useFakeTimers();
+      try {
+        const hud = new GameHud();
+        const hot = (): number[] =>
+          Array.from(hud.root.querySelectorAll<HTMLElement>('.game-hud__ration-segment--hot'))
+            .map(segment => Number(segment.dataset.breaks));
+        hud.render({ ...base, ration });
+        hud.render({
+          ...base,
+          ration: { ...ration, entropy: 1, lastCheck: { result: 'high', total: 22 } },
+        });
+        expect(hot()).toEqual([4]);
+
+        vi.advanceTimersByTime(1_600);
+        expect(hot()).toEqual([]);
+
+        // A low miss has no oversized drop to blame, so nothing pulses.
+        hud.render({
+          ...base,
+          ration: { ...ration, entropy: 2, lastCheck: { result: 'low', total: 9 } },
+        });
+        expect(hot()).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
