@@ -17,7 +17,7 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build:contracts": "tsc -p tsconfig.contracts.json",
-    "build:game": "tsc -p tsconfig.game.json",
+    "build:game": "node ../scripts/classic-engine-identity.mjs --check && tsc -p tsconfig.game.json",
     "build": "npm run clean && npm run build:contracts && npm run build:game && tsc -p tsconfig.json",
     "predev": "npm run build:contracts && npm run build:game",
     "dev": "tsx watch src/server.ts",
