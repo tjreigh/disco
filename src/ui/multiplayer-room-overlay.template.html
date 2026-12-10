@@ -16,9 +16,19 @@
         </div>
       </div>
       <strong class="multiplayer-room__code"></strong>
+      <label class="multiplayer-room__cpu-choice" hidden>DIFFICULTY
+        <select data-multiplayer-action="cpu-difficulty">
+          <option value="easy">Easy</option>
+          <option value="medium" selected>Medium</option>
+          <option value="hard">Hard</option>
+        </select>
+      </label>
       <div class="multiplayer-room__actions">
         <button type="button" class="multiplayer-room__button multiplayer-room__button--primary">READY</button>
         <button type="button" class="multiplayer-room__button" data-multiplayer-action="copy">COPY INVITE LINK</button>
+        <button type="button" class="multiplayer-room__button" data-multiplayer-action="cpu" hidden>PLAY AGAINST CPU</button>
+        <button type="button" class="multiplayer-room__button multiplayer-room__button--primary" data-multiplayer-action="cpu-start" hidden>START</button>
+        <button type="button" class="multiplayer-room__button" data-multiplayer-action="cpu-back" hidden>BACK</button>
         <a class="multiplayer-room__button multiplayer-room__button--quiet">BACK TO SOLO</a>
       </div>
     </div>

@@ -8,6 +8,18 @@ test('multiplayer routing requires an explicit mode', async ({ page }) => {
 });
 
 test.describe('private Score Race', () => {
+  test('starts a race against the selected CPU', async ({ page }) => {
+    await page.goto('/?multiplayer=create&mode=score-race');
+    await expect(page.getByRole('heading', { name: 'ROOM CODE' })).toBeVisible();
+    await page.getByRole('button', { name: 'PLAY AGAINST CPU' }).click();
+    await expect(page.getByRole('heading', { name: 'PLAY AGAINST CPU' })).toBeVisible();
+    await page.getByLabel('DIFFICULTY').selectOption('hard');
+    await page.getByRole('button', { name: 'START', exact: true }).click();
+    await expect(page.locator('.multiplayer-hud__status')).toHaveText('LIVE', { timeout: 8_000 });
+    await expect(page.locator('.multiplayer-hud__opponent .multiplayer-hud__label')).toHaveText('CPU');
+    await expect(page.locator('.multiplayer-hud__opponent-value')).toHaveText(/^\d/, { timeout: 6_000 });
+  });
+
   test('two players play, reconnect, and render the same winner', async ({ browser }) => {
     const hostContext = await multiplayerContext(browser);
     const guestContext = await multiplayerContext(browser);

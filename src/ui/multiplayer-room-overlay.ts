@@ -20,6 +20,7 @@ export interface RoomOverlayView {
   readonly compatibilityError: MultiplayerCompatibilityError | null;
   readonly paused: boolean;
   readonly pausedByLocal: boolean;
+  readonly cpuOpponent?: boolean;
 }
 
 /**
@@ -40,6 +41,16 @@ export class MultiplayerRoomOverlay {
   private readonly actions: HTMLElement;
   private readonly readyButton: HTMLButtonElement;
   private readonly copyButton: HTMLButtonElement;
+  private readonly cpuButton: HTMLButtonElement;
+  private readonly cpuStart: HTMLButtonElement;
+  private readonly cpuBack: HTMLButtonElement;
+  private readonly cpuChoice: HTMLElement;
+  private readonly cpuDifficulty: HTMLSelectElement;
+  private readonly opponentName: HTMLElement;
+  private cpuSelecting = false;
+  private cpuPending = false;
+  private cpuError = '';
+  private onCpu: ((difficulty: 'easy' | 'medium' | 'hard') => Promise<void>) | null = null;
   private readonly homeLink: HTMLAnchorElement;
   private inviteUrl = '';
   private onReady: ((ready: boolean) => void) | null = null;
@@ -62,6 +73,12 @@ export class MultiplayerRoomOverlay {
     this.actions = mustQuery(fragment, '.multiplayer-room__actions');
     this.readyButton = mustQuery(fragment, '.multiplayer-room__button--primary');
     this.copyButton = mustQuery(fragment, '[data-multiplayer-action="copy"]');
+    this.cpuButton = mustQuery(fragment, '[data-multiplayer-action="cpu"]');
+    this.cpuStart = mustQuery(fragment, '[data-multiplayer-action="cpu-start"]');
+    this.cpuBack = mustQuery(fragment, '[data-multiplayer-action="cpu-back"]');
+    this.cpuChoice = mustQuery(fragment, '.multiplayer-room__cpu-choice');
+    this.cpuDifficulty = mustQuery(fragment, '[data-multiplayer-action="cpu-difficulty"]');
+    this.opponentName = mustQuery(fragment, '[data-player="opponent"] .multiplayer-room__player-name');
     this.homeLink = mustQuery(fragment, '.multiplayer-room__button--quiet');
 
     this.readyButton.addEventListener('click', () => {
@@ -70,11 +87,34 @@ export class MultiplayerRoomOverlay {
     });
     blurOnClick(this.readyButton);
     this.copyButton.addEventListener('click', () => void this.copyInvite());
+    this.cpuButton.addEventListener('click', () => { this.cpuSelecting = true; this.cpuError = ''; });
+    this.cpuBack.addEventListener('click', () => { this.cpuSelecting = false; this.cpuError = ''; });
+    this.cpuStart.addEventListener('click', () => void this.startCpu());
     blurOnClick(this.copyButton);
     this.homeLink.href = location.pathname;
 
     mount.append(fragment);
     this.renderLoading();
+  }
+
+  setCpuAction(action: (difficulty: 'easy' | 'medium' | 'hard') => Promise<void>): void {
+    this.onCpu = action;
+  }
+
+  private async startCpu(): Promise<void> {
+    if (!this.onCpu || this.cpuPending) return;
+    this.cpuPending = true;
+    this.cpuError = '';
+    try {
+      const difficulty = this.cpuDifficulty.value;
+      if (difficulty !== 'easy' && difficulty !== 'medium' && difficulty !== 'hard') return;
+      await this.onCpu(difficulty);
+      this.cpuSelecting = false;
+    } catch {
+      this.cpuError = 'Could not add the CPU. The room may already be full; try again.';
+    } finally {
+      this.cpuPending = false;
+    }
   }
 
   setRoom(roomId: string, inviteUrl: string, onReady: (ready: boolean) => void): void {
@@ -96,6 +136,11 @@ export class MultiplayerRoomOverlay {
   }
 
   render(view: RoomOverlayView, error: MultiplayerTransportError | null): void {
+    this.cpuButton.hidden = true;
+    this.cpuStart.hidden = true;
+    this.cpuBack.hidden = true;
+    this.cpuChoice.hidden = true;
+    this.opponentName.textContent = view.cpuOpponent ? 'CPU' : 'OPPONENT';
     // Only the result state ever shows a badge — clear it up front so no
     // other branch has to remember to do so.
     this.badge.hidden = true;
@@ -191,6 +236,21 @@ export class MultiplayerRoomOverlay {
     this.readyButton.textContent = view.localReady ? 'NOT READY' : 'READY';
     this.copyButton.hidden = false;
     this.copyButton.textContent = this.copied ? 'LINK COPIED' : 'COPY INVITE LINK';
+    if (this.cpuSelecting && !view.opponentJoined && this.onCpu) {
+      this.title.textContent = 'PLAY AGAINST CPU';
+      this.message.textContent = this.cpuError || 'Choose a difficulty to start your race.';
+      this.players.hidden = true;
+      this.roomCode.textContent = '';
+      this.readyButton.hidden = true;
+      this.copyButton.hidden = true;
+      this.cpuChoice.hidden = false;
+      this.cpuStart.hidden = false;
+      this.cpuStart.disabled = this.cpuPending || view.connection !== 'connected';
+      this.cpuBack.hidden = false;
+      this.cpuBack.disabled = this.cpuPending;
+    } else if (this.onCpu && !view.opponentJoined && view.connection === 'connected') {
+      this.cpuButton.hidden = false;
+    }
   }
 
   renderError(message: string): void {

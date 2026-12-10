@@ -69,6 +69,7 @@ export class MultiplayerGame {
   private unsubscribeTransportError: (() => void) | null = null;
   private transportError: MultiplayerTransportError | null = null;
   private rafId = 0;
+  private cpuOpponent = false;
 
   static async create(canvas: HTMLCanvasElement, mounts: UiMounts, zoomControls?: ZoomControls): Promise<MultiplayerGame> {
     const game = new MultiplayerGame(canvas, mounts, zoomControls);
@@ -127,6 +128,7 @@ export class MultiplayerGame {
     const api = new MultiplayerApiClient();
     try {
       const admission = await this.resolveAdmission(api);
+      try { this.cpuOpponent = sessionStorage.getItem(`disco-cpu:${admission.roomId}`) === 'true'; } catch { /* Storage is optional. */ }
       if (!retainAdmission(SCORE_RACE_MODE, admission)) throw new Error('invalid-admission');
       const inviteUrl = privateRoomUrl(admission.roomId, SCORE_RACE_MODE.id);
       history.replaceState(null, '', inviteUrl);
@@ -151,6 +153,13 @@ export class MultiplayerGame {
           releaseGameplayFocus();
         },
       );
+      this.roomOverlay.setCpuAction(async difficulty => {
+        await api.addCpu(admission, difficulty);
+        this.cpuOpponent = true;
+        try { sessionStorage.setItem(`disco-cpu:${admission.roomId}`, 'true'); } catch { /* Storage is optional. */ }
+        this.session?.setReady(true);
+        releaseGameplayFocus();
+      });
 
       setGridSize(SCORE_RACE_MODE.rules.board.cols, SCORE_RACE_MODE.rules.board.rows);
       this.renderer = new Renderer(this.canvas);
@@ -256,9 +265,10 @@ export class MultiplayerGame {
       compatibilityError: view.compatibilityError,
       pingMs: diagnostics?.rttMs ?? null,
       connectionStale: diagnostics?.stale ?? false,
+      cpuOpponent: this.cpuOpponent,
     });
     this.roomOverlay.render(
-      { ...view, pausedByLocal: view.pausedBy === view.playerId },
+      { ...view, pausedByLocal: view.pausedBy === view.playerId, cpuOpponent: this.cpuOpponent },
       this.transportError,
     );
     chat.render(view.messages, view.playerId, view.connection !== 'connected');

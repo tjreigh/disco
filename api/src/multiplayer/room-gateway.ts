@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { RawData, WebSocket } from 'ws';
+import { ScoreRaceRoomService } from './room-service.js';
 import { z } from 'zod';
 import {
   MULTIPLAYER_PROTOCOL_VERSION,
@@ -279,6 +280,23 @@ export async function registerMultiplayerGateway(
       roomModes.set(roomId, result.value.mode);
     }
     return sendAdmissionResult(reply, result, 201);
+  });
+
+  app.post('/multiplayer/rooms/:roomId/cpu', {
+    config: { rateLimit: JOIN_ROOM_RATE_LIMIT },
+    bodyLimit: 1_024,
+  }, async (request, reply) => {
+    const { roomId } = roomParamsSchema.parse(request.params);
+    const body = z.object({
+      playerId: z.string().min(1).max(128),
+      reconnectCredential: z.string().min(1).max(256),
+      difficulty: z.enum(['easy', 'medium', 'hard']),
+    }).strict().parse(request.body);
+    const service = roomOwners.get(roomId);
+    if (!(service instanceof ScoreRaceRoomService)) return sendAdmissionResult(reply, modeMismatch(), 200);
+    const result = service.addCpu({ roomId, playerId: body.playerId, reconnectCredential: body.reconnectCredential }, body.difficulty);
+    dispatch(result.deliveries);
+    return sendAdmissionResult(reply, result, 200);
   });
 
   app.get('/multiplayer/socket', { websocket: true }, (socket) => {

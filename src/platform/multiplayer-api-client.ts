@@ -39,6 +39,14 @@ export class MultiplayerApiClient {
     );
   }
 
+  async addCpu(admission: MultiplayerAdmission, difficulty: 'easy' | 'medium' | 'hard'): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/multiplayer/rooms/${encodeURIComponent(admission.roomId)}/cpu`, {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ playerId: admission.playerId, reconnectCredential: admission.reconnectCredential, difficulty }),
+    });
+    if (!response.ok) throw new ApiRequestError(response.status);
+  }
+
   private async admit(
     path: string,
     mode: MultiplayerModeDefinition,

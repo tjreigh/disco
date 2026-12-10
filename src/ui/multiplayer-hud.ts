@@ -18,6 +18,7 @@ export interface MultiplayerHudView {
   readonly compatibilityError: MultiplayerCompatibilityError | null;
   readonly pingMs: number | null;
   readonly connectionStale: boolean;
+  readonly cpuOpponent?: boolean;
 }
 
 /** Score/status-only multiplayer chrome; the local board remains the primary view. */
@@ -28,6 +29,7 @@ export class MultiplayerHud {
   private readonly timerLabel: HTMLElement;
   private readonly timer: HTMLElement;
   private readonly opponentValue: HTMLElement;
+  private readonly opponentLabel: HTMLElement;
   private readonly pingValue: HTMLElement;
   private readonly result: HTMLElement;
 
@@ -39,6 +41,7 @@ export class MultiplayerHud {
     this.timerLabel = mustQuery(fragment, '.multiplayer-hud__timer-label');
     this.timer = mustQuery(fragment, '.multiplayer-hud__timer');
     this.opponentValue = mustQuery(fragment, '.multiplayer-hud__opponent-value');
+    this.opponentLabel = mustQuery(fragment, '.multiplayer-hud__opponent .multiplayer-hud__label');
     this.pingValue = mustQuery(fragment, '.multiplayer-hud__ping-value');
     this.result = mustQuery(fragment, '.multiplayer-hud__result');
 
@@ -51,6 +54,7 @@ export class MultiplayerHud {
     this.timerLabel.textContent = timerLabelText(view.phase);
     this.timer.textContent = timerText(view.phase, view.remainingMs);
     this.opponentValue.textContent = opponentText(view.opponent);
+    this.opponentLabel.textContent = view.cpuOpponent ? 'CPU' : 'OPPONENT';
     this.pingValue.textContent = pingText(view.pingMs, view.connectionStale);
     this.pingValue.dataset.stale = String(view.connectionStale);
     this.result.textContent = resultText(view.result);
