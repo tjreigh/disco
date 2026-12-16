@@ -204,6 +204,37 @@ function deliveriesFor(
     && (type === undefined || delivery.message.type === type));
 }
 
+describe('Score Race CPU opponent', () => {
+  test('reserves the slot, plays on the clock, pauses, and is ready for a rematch', () => {
+    const clock = new ManualClock();
+    const service = createService(clock);
+    const host = valueOf(service.createRoom(admissionRequest()));
+    const connection = connect(service, host);
+    expect(errorOf(service.addCpu({ ...host, reconnectCredential: 'wrong' }, 'medium'))).toBe('invalid-credential');
+    const added = service.addCpu(host, 'medium');
+    valueOf(added);
+    expect(added.deliveries.some(delivery => delivery.message.type === 'room-state'
+      && delivery.message.opponentJoined && delivery.message.opponentConnected && delivery.message.opponentReady)).toBe(true);
+    expect(errorOf(service.joinRoom({ ...admissionRequest(), roomId: host.roomId }))).toBe('room-full');
+    const started = service.receive(connection, message(host, { type: 'set-ready', ready: true }));
+    valueOf(started);
+    const countdown = started.deliveries.find(item => item.message.type === 'match-countdown')?.message;
+    if (!countdown || countdown.type !== 'match-countdown') throw new Error('Missing countdown');
+    clock.time = countdown.startsAt + 2_400;
+    const turn = service.tick().deliveries.find(item => item.message.type === 'opponent-progress')?.message;
+    expect(turn?.type === 'opponent-progress' && turn.progress.turnsPlayed).toBe(1);
+    valueOf(service.receive(connection, message(host, { type: 'set-paused', matchId: countdown.matchId, paused: true })));
+    clock.time += 10_000;
+    expect(service.tick().deliveries.some(item => item.message.type === 'opponent-progress')).toBe(false);
+    valueOf(service.receive(connection, message(host, { type: 'set-paused', matchId: countdown.matchId, paused: false })));
+    clock.time += 2_400;
+    expect(service.tick().deliveries.some(item => item.message.type === 'opponent-progress')).toBe(true);
+    valueOf(service.receive(connection, message(host, { type: 'forfeit-match', matchId: countdown.matchId })));
+    const rematch = service.receive(connection, message(host, { type: 'set-ready', ready: true }));
+    expect(rematch.deliveries.some(item => item.message.type === 'match-countdown')).toBe(true);
+  });
+});
+
 describe('ScoreRaceRoomService', () => {
   test('admits exactly two compatible guests and protects reconnect credentials', () => {
     const service = createService();

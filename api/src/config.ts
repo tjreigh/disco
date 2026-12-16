@@ -16,12 +16,14 @@ export interface AppConfig {
   publicSiteOrigin: string;
   apiOrigin: string;
   sessionSecret: string;
+  recordingAccountId: string | null;
   sessionCookieName: string;
   sessionTtlSeconds: number;
   cookieSecure: boolean;
   oidcProviders: ReadonlyMap<string, OidcProviderConfig>;
 }
 
+const DEV_SESSION_SECRET = 'development-session-secret-change-before-production';
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().default('127.0.0.1'),
@@ -29,7 +31,8 @@ const envSchema = z.object({
   DATABASE_PATH: z.string().default('./data/disco.sqlite'),
   PUBLIC_SITE_ORIGIN: z.string().url().default('http://localhost:3000'),
   API_ORIGIN: z.string().url().default('http://localhost:8787'),
-  SESSION_SECRET: z.string().min(32).default('development-session-secret-change-before-production'),
+  SESSION_SECRET: z.string().min(32).default(DEV_SESSION_SECRET),
+  RECORDING_ACCOUNT_ID: z.string().min(1).max(128).optional(),
   SESSION_COOKIE_NAME: z.string().min(1).default('disco_session'),
   SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 30),
   COOKIE_SECURE: z.enum(['true', 'false']).optional(),
@@ -76,6 +79,9 @@ function parseProviders(env: z.infer<typeof envSchema>): ReadonlyMap<string, Oid
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   const env = envSchema.parse(source);
+  if (env.NODE_ENV === 'production' && env.SESSION_SECRET === DEV_SESSION_SECRET) {
+    throw new Error('SESSION_SECRET must be set to a unique value in production');
+  }
   const cookieSecure = env.COOKIE_SECURE === undefined
     ? env.API_ORIGIN.startsWith('https://')
     : env.COOKIE_SECURE === 'true';
@@ -88,6 +94,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     publicSiteOrigin: env.PUBLIC_SITE_ORIGIN,
     apiOrigin: env.API_ORIGIN,
     sessionSecret: env.SESSION_SECRET,
+    recordingAccountId: env.RECORDING_ACCOUNT_ID ?? null,
     sessionCookieName: env.SESSION_COOKIE_NAME,
     sessionTtlSeconds: env.SESSION_TTL_SECONDS,
     cookieSecure,

@@ -102,6 +102,30 @@
   cursor: pointer;
 }
 .multiplayer-room__button[hidden] { display: none; }
+.multiplayer-room__cpu-choice[hidden] { display: none; }
+.multiplayer-room__cpu-choice {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  color: var(--color-text-dim);
+  font: 800 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: .1em;
+  text-align: left;
+}
+.multiplayer-room__cpu-choice select {
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  background: var(--color-surface-deep);
+  color: var(--color-text);
+  font: 500 14px system-ui, sans-serif;
+  letter-spacing: normal;
+}
+.multiplayer-room__cpu-choice select:focus-visible {
+  outline: 2px solid var(--color-accent-light);
+  outline-offset: 2px;
+}
 .multiplayer-room__button:hover { border-color: var(--color-accent); background: var(--color-surface-alt); }
 .multiplayer-room__button:focus-visible { outline: 2px solid var(--color-accent-light); outline-offset: 2px; }
 .multiplayer-room__button:disabled { cursor: wait; opacity: .6; }

@@ -48,6 +48,21 @@ function completedView(): MultiplayerSessionView {
 }
 
 describe('MultiplayerRoomOverlay', () => {
+  test('offers CPU difficulty and starts the selected opponent', async () => {
+    const overlay = new MultiplayerRoomOverlay();
+    let selected = '';
+    overlay.setCpuAction(async difficulty => { selected = difficulty; });
+    const view = overlayView({ ...completedView(), phase: 'lobby', connection: 'connected', result: null });
+    overlay.render(view, null);
+    document.querySelector<HTMLButtonElement>('[data-multiplayer-action="cpu"]')!.click();
+    overlay.render(view, null);
+    const select = document.querySelector<HTMLSelectElement>('[data-multiplayer-action="cpu-difficulty"]')!;
+    expect(select.parentElement?.hidden).toBe(false);
+    select.value = 'hard';
+    document.querySelector<HTMLButtonElement>('[data-multiplayer-action="cpu-start"]')!.click();
+    await Promise.resolve();
+    expect(selected).toBe('hard');
+  });
   test('keeps an authoritative result visible when a transport error races afterward', () => {
     const overlay = new MultiplayerRoomOverlay();
 

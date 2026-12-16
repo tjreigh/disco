@@ -39,6 +39,7 @@ import {
   uint32Value,
 } from './room-values.js';
 import { ChatRateLimiter } from './chat-policy.js';
+import { ScoreRaceCpu, type CpuDifficulty } from './score-race-cpu.js';
 
 const DEFAULT_COUNTDOWN_MS = 3_000;
 const DEFAULT_LOBBY_TTL_MS = 30 * 60 * 1_000;
@@ -99,6 +100,7 @@ interface Room {
   readonly players: RoomPlayer[];
   lifecycle: RoomLifecycle;
   paused: { readonly by: string; readonly since: number } | null;
+  cpu?: { readonly playerId: string; readonly difficulty: CpuDifficulty; engine: ScoreRaceCpu | null; nextTurnAt: number };
 }
 
 /**
@@ -166,6 +168,23 @@ export class ScoreRaceRoomService {
     room.players.push(this.createPlayer(admission));
     this.touchReadyRoom(room);
     return success(admission);
+  }
+
+  addCpu(request: RoomConnectRequest, difficulty: CpuDifficulty): RoomServiceResult<null> {
+    const room = this.liveRoom(request.roomId);
+    if (!room) return failure('room-not-found');
+    const host = room.players[0];
+    if (!host || host.id !== request.playerId || !credentialMatches(request.reconnectCredential, host.credentialDigest)) {
+      return failure('invalid-credential');
+    }
+    if (room.lifecycle.kind !== 'lobby' || room.players.length !== 1) return failure('room-full');
+    const admission = this.createAdmission(room.id);
+    const player = this.createPlayer(admission);
+    player.ready = true;
+    room.players.push(player);
+    room.cpu = { playerId: player.id, difficulty, engine: null, nextTurnAt: 0 };
+    this.touchReadyRoom(room);
+    return success(null, this.roomStateDeliveries(room));
   }
 
   connect(request: RoomConnectRequest): RoomServiceResult<RoomConnection> {
@@ -309,6 +328,10 @@ export class ScoreRaceRoomService {
         candidate.progress = emptyProgress();
         candidate.finished = false;
       }
+      if (room.cpu) {
+        room.cpu.engine = new ScoreRaceCpu(match.seed, room.cpu.difficulty);
+        room.cpu.nextTurnAt = startsAt + room.cpu.engine.intervalMs;
+      }
       room.lifecycle = { kind: 'match', match };
       deliveries.push(...this.broadcast(room, () => this.countdownMessage(room, match)));
     }
@@ -405,10 +428,25 @@ export class ScoreRaceRoomService {
 
   private advanceRoom(room: Room): RoomDelivery[] {
     const now = this.clock.now();
-    if (room.lifecycle.kind === 'match' && !room.paused && now >= room.lifecycle.match.deadline) {
-      return this.completeMatch(room);
+    const deliveries: RoomDelivery[] = [];
+    const cpu = room.cpu;
+    if (room.lifecycle.kind === 'match' && !room.paused && cpu?.engine
+      && now >= cpu.nextTurnAt && now < room.lifecycle.match.deadline) {
+      const player = room.players.find(candidate => candidate.id === cpu.playerId);
+      if (player && !player.finished) {
+        const accepted = cpu.engine.playTurn();
+        player.progress = { sequence: player.progress.sequence + (accepted ? 1 : 0),
+          score: cpu.engine.engine.state.score, turnsPlayed: cpu.engine.engine.state.dropCount };
+        player.finished = !accepted || cpu.engine.engine.state.phase === 'game-over';
+        cpu.nextTurnAt = now + cpu.engine.intervalMs;
+        deliveries.push(...this.opponentProgressDeliveries(room, player));
+        if (room.players.every(candidate => candidate.finished)) deliveries.push(...this.completeMatch(room));
+      }
     }
-    return [];
+    if (room.lifecycle.kind === 'match' && !room.paused && now >= room.lifecycle.match.deadline) {
+      deliveries.push(...this.completeMatch(room));
+    }
+    return deliveries;
   }
 
   private setPaused(
@@ -465,7 +503,7 @@ export class ScoreRaceRoomService {
       forfeitedBy: player.id,
     };
     room.paused = null;
-    for (const candidate of room.players) candidate.ready = false;
+    for (const candidate of room.players) candidate.ready = candidate.id === room.cpu?.playerId;
     room.lifecycle = {
       kind: 'complete',
       match,
@@ -528,6 +566,7 @@ export class ScoreRaceRoomService {
   ): RoomDelivery[] {
     if (!room.paused || room.lifecycle.kind !== 'match') return [...priorDeliveries];
     const elapsed = this.clock.now() - room.paused.since;
+    if (room.cpu) room.cpu.nextTurnAt += elapsed;
     const deadline = room.lifecycle.match.deadline + elapsed;
     room.lifecycle = {
       kind: 'match',
@@ -563,7 +602,7 @@ export class ScoreRaceRoomService {
     const second = room.players[1];
     if (!first || !second) return [];
     const match = room.lifecycle.match;
-    for (const player of room.players) player.ready = false;
+    for (const player of room.players) player.ready = player.id === room.cpu?.playerId;
     const result = determineScoreRaceResult(
       first.id,
       first.progress.score,
@@ -659,7 +698,7 @@ export class ScoreRaceRoomService {
       localReady: player.ready,
       opponentReady: opponent?.ready ?? false,
       opponentJoined: opponent !== undefined,
-      opponentConnected: Boolean(opponent?.connection),
+      opponentConnected: Boolean(opponent && (opponent.connection || opponent.id === room.cpu?.playerId)),
     };
   }
 
