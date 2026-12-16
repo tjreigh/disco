@@ -21,8 +21,12 @@ Authenticated players have one cloud autosave slot per game mode:
 
 Run migrations before deploying the matching frontend so `account_save_slots` exists.
 
-`api/yarn.lock` is intentionally committed even though the root repo ignores
-lockfiles by default. The API is a deployable Node service, so the lockfile
+Classic recording storage is disabled unless `RECORDING_ACCOUNT_ID` identifies an
+account. Requests require that account's session. Stored gameplay is not
+replay-verified. Backups may contain private recordings.
+
+The root `yarn.lock` and `api/yarn.lock` are intentionally committed. The API is
+a deployable Node service, so its lockfile
 keeps VPS installs aligned with the dependency graph tested locally. Installed
 modules, build output, and local SQLite data remain ignored.
 

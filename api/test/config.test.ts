@@ -35,6 +35,7 @@ describe('loadConfig', () => {
       publicSiteOrigin: 'https://disco.example',
       apiOrigin: 'https://api.disco.example',
       sessionSecret: 'a'.repeat(40),
+      recordingAccountId: null,
       sessionCookieName: 'my_session',
       sessionTtlSeconds: 3600,
       cookieSecure: true,
@@ -61,6 +62,12 @@ describe('loadConfig', () => {
     expect(config.port).toBe(8787);
     expect(config.sessionCookieName).toBe('disco_session');
     expect(config.oidcProviders.size).toBe(0);
+  });
+
+  it('requires a non-default production secret and validates the optional recording account', () => {
+    expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/SESSION_SECRET/);
+    expect(() => loadConfig({ RECORDING_ACCOUNT_ID: '' })).toThrow(ZodError);
+    expect(loadConfig({ RECORDING_ACCOUNT_ID: 'account-1' }).recordingAccountId).toBe('account-1');
   });
 
   it('falls back to single-provider env vars when OIDC_PROVIDERS_JSON is absent', () => {

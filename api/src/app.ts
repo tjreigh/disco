@@ -10,6 +10,7 @@ import type { Db } from './db/connection.js';
 import { Repositories } from './db/repositories.js';
 import { sessionLoader } from './http/authenticate.js';
 import { registerRoutes } from './http/routes.js';
+import { registerRecordingRoutes } from './recordings/routes.js';
 import {
   registerMultiplayerGateway,
 } from './multiplayer/room-gateway.js';
@@ -89,6 +90,7 @@ export async function buildApp(
   });
 
   await registerRoutes(app, config, repos);
+  await registerRecordingRoutes(app, config, db);
   await registerMultiplayerGateway(app, {
     [SCORE_RACE_ROOM_MODE.id]: roomService,
     [SHARED_DUEL_ROOM_MODE.id]: sharedBoardRoomService,

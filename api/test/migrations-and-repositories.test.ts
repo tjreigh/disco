@@ -32,6 +32,7 @@ describe('runMigrations', () => {
       { version: '001_initial.sql' },
       { version: '002_account_save_slots.sql' },
       { version: '003_advanced_stats.sql' },
+      { version: '004_classic_recordings.sql' },
     ]);
     const statColumns = db.prepare('PRAGMA table_info(account_mode_stats)').all() as Array<{ name: string }>;
     expect(statColumns.map(column => column.name)).toEqual(expect.arrayContaining([

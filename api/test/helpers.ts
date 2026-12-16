@@ -23,6 +23,7 @@ export function createTestConfig(overrides: Partial<AppConfig> = {}): AppConfig 
     publicSiteOrigin: 'http://localhost:3000',
     apiOrigin: 'http://localhost:8787',
     sessionSecret: 'test-session-secret-with-32-characters',
+    recordingAccountId: null,
     sessionCookieName: 'disco_session',
     sessionTtlSeconds: 60 * 60,
     cookieSecure: false,
