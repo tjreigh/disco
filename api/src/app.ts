@@ -28,6 +28,9 @@ export interface BuildAppOptions {
   readonly sharedBoardRoomService?: SharedBoardRoomService;
   readonly roomTickMs?: number;
   readonly roomHeartbeatMs?: number;
+  readonly roomMaxSockets?: number;
+  readonly roomMaxSocketsPerIp?: number;
+  readonly roomAuthenticationTimeoutMs?: number;
 }
 
 export async function buildApp(
@@ -95,6 +98,9 @@ export async function buildApp(
   }, {
     ...(options.roomTickMs !== undefined ? { tickMs: options.roomTickMs } : {}),
     ...(options.roomHeartbeatMs !== undefined ? { heartbeatIntervalMs: options.roomHeartbeatMs } : {}),
+    ...(options.roomMaxSockets !== undefined ? { maxSockets: options.roomMaxSockets } : {}),
+    ...(options.roomMaxSocketsPerIp !== undefined ? { maxSocketsPerIp: options.roomMaxSocketsPerIp } : {}),
+    ...(options.roomAuthenticationTimeoutMs !== undefined ? { authenticationTimeoutMs: options.roomAuthenticationTimeoutMs } : {}),
   });
   return app;
 }

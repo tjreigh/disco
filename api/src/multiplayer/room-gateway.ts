@@ -40,6 +40,9 @@ export interface MultiplayerRoomService {
 const ROOM_TICK_MS = 250;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 20_000;
 const SOCKET_MAX_PAYLOAD_BYTES = 4_096;
+const MAX_SOCKETS = 1_000;
+const MAX_SOCKETS_PER_IP = 20;
+const AUTHENTICATION_TIMEOUT_MS = 10_000;
 const CREATE_ROOM_RATE_LIMIT = { max: 10, timeWindow: '1 minute' } as const;
 const JOIN_ROOM_RATE_LIMIT = { max: 30, timeWindow: '1 minute' } as const;
 // Recoverable rejections (a late cursor move, a duplicate drop, ...) are
@@ -78,6 +81,9 @@ const socketAuthenticationSchema = z.object({
 export interface MultiplayerGatewayOptions {
   readonly tickMs?: number;
   readonly heartbeatIntervalMs?: number;
+  readonly maxSockets?: number;
+  readonly maxSocketsPerIp?: number;
+  readonly authenticationTimeoutMs?: number;
 }
 
 interface ActiveSocket {
@@ -110,6 +116,12 @@ export async function registerMultiplayerGateway(
   options: MultiplayerGatewayOptions = {},
 ): Promise<void> {
   const sockets = new Map<string, ActiveSocket>();
+  const socketCountsByIp = new Map<string, number>();
+  const socketReservations = new WeakMap<object, () => void>();
+  let socketCount = 0;
+  const maxSockets = options.maxSockets ?? MAX_SOCKETS;
+  const maxSocketsPerIp = options.maxSocketsPerIp ?? MAX_SOCKETS_PER_IP;
+  const authenticationTimeoutMs = options.authenticationTimeoutMs ?? AUTHENTICATION_TIMEOUT_MS;
   const roomOwners = new Map<string, MultiplayerRoomService>();
   // The socket's own first frame carries no mode identity, so the gateway
   // remembers the mode each room was admitted under alongside its owner.
@@ -281,7 +293,39 @@ export async function registerMultiplayerGateway(
     return sendAdmissionResult(reply, result, 201);
   });
 
-  app.get('/multiplayer/socket', { websocket: true }, (socket) => {
+  app.get('/multiplayer/socket', {
+    websocket: true,
+    preHandler: (request, reply, done) => {
+      if (!request.ws) {
+        done();
+        return;
+      }
+      const ip = request.raw.socket ? request.ip : 'unknown';
+      if (socketCount >= maxSockets || (socketCountsByIp.get(ip) ?? 0) >= maxSocketsPerIp) {
+        reply.code(429).send({ error: 'rate_limited' });
+        return;
+      }
+      // Reserve before continuing to the upgrade, and release even when the
+      // handshake fails or the client disconnects before it completes.
+      socketCount++;
+      socketCountsByIp.set(ip, (socketCountsByIp.get(ip) ?? 0) + 1);
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        socketCount--;
+        const remaining = (socketCountsByIp.get(ip) ?? 1) - 1;
+        if (remaining === 0) socketCountsByIp.delete(ip);
+        else socketCountsByIp.set(ip, remaining);
+      };
+      socketReservations.set(request, release);
+      reply.raw.socket!.once('close', release);
+      done();
+    },
+  }, (socket, request) => {
+    socket.once('close', socketReservations.get(request)!);
+    const authenticationTimer = setTimeout(() => socket.terminate(), authenticationTimeoutMs);
+    authenticationTimer.unref();
     let connection: RoomConnection | null = null;
     let ownerService: MultiplayerRoomService | null = null;
 
@@ -314,6 +358,7 @@ export async function registerMultiplayerGateway(
         }
         connection = result.value;
         ownerService = service;
+        clearTimeout(authenticationTimer);
         const previous = sockets.get(connection.playerId);
         sockets.set(connection.playerId, { socket, connection, service });
         if (previous && previous.socket !== socket) {
@@ -356,6 +401,7 @@ export async function registerMultiplayerGateway(
     });
 
     socket.on('close', () => {
+      clearTimeout(authenticationTimer);
       heartbeatAlive.delete(socket);
       if (!connection || !ownerService) return;
       const active = sockets.get(connection.playerId);

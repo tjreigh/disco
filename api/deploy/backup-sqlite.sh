@@ -25,13 +25,34 @@ if [[ -z "${DATABASE_PATH:-}" ]]; then
 fi
 
 mkdir -p "$BACKUP_DIR"
+BACKUP_DIR="$(realpath -e -- "$BACKUP_DIR")"
+
+# Every parent must be controlled by root or the invoking account and must
+# not be writable by other users. Otherwise a directory can be replaced while
+# a privileged backup is being created.
+current="$BACKUP_DIR"
+while :; do
+  owner="$(stat -c '%u' -- "$current")"
+  mode="$(stat -c '%a' -- "$current")"
+  if [[ "$owner" != 0 && "$owner" != "$(id -u)" ]] || (( (8#$mode & 8#022) != 0 )); then
+    echo "unsafe backup directory or parent: $current" >&2
+    exit 1
+  fi
+  [[ "$current" == / ]] && break
+  current="$(dirname -- "$current")"
+done
 
 timestamp="$(date +%Y%m%d-%H%M%S)"
-backup_file="$BACKUP_DIR/disco-$timestamp.sqlite"
-
+# Create a private, unpredictable directory before SQLite opens the output.
+# Never reuse a pre-existing filename or follow a pre-created symlink.
+temp_dir="$(mktemp -d "$BACKUP_DIR/.disco-backup.XXXXXXXXXX")"
+trap 'rm -rf -- "$temp_dir"' EXIT
+backup_file="$temp_dir/backup.sqlite"
 sqlite3 "$DATABASE_PATH" ".backup '$backup_file'"
-gzip -f "$backup_file"
+gzip "$backup_file"
+final_file="$BACKUP_DIR/disco-$timestamp-${temp_dir##*.}.sqlite.gz"
+mv -T -- "$backup_file.gz" "$final_file"
 
 find "$BACKUP_DIR" -type f -name 'disco-*.sqlite.gz' -mtime +14 -delete
 
-echo "backup written to $backup_file.gz"
+echo "backup written to $final_file"

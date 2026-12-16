@@ -180,7 +180,13 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, re
     return reply.code(200).send({ stats });
   });
 
-  app.post('/scores/:modeId', { preHandler: requireSession }, async (request: FastifyRequest, reply: FastifyReply) => {
+  app.post('/scores/:modeId', {
+    preHandler: [requireSession, app.rateLimit({
+      max: 60,
+      timeWindow: '1 minute',
+      keyGenerator: request => request.auth!.account.id,
+    })],
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { modeId } = z.object({ modeId: modeIdSchema }).parse(request.params);
     const body = scoreSubmissionSchema.parse(request.body);
     const clientStats = body.clientStats ? normalizeStats({ ...body.clientStats, modeId }) : null;

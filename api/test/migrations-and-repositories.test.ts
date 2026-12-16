@@ -12,6 +12,25 @@ afterEach(() => {
 });
 
 describe('runMigrations', () => {
+  it('trims existing score history per account when the retention migration runs', () => {
+    db = createTestDb();
+    const repos = new Repositories(db);
+    const account = repos.findOrCreateAccountForIdentity({
+      issuer: 'https://issuer.example', subject: 'legacy', email: null,
+      emailVerified: false, providerName: 'test', displayName: 'Legacy',
+    });
+    db.exec("DROP INDEX idx_score_submissions_account; DELETE FROM schema_migrations WHERE version = '004_score_history_limit.sql'");
+    const insert = db.prepare(`INSERT INTO score_submissions
+      (id, account_id, mode_id, score, longest_streak) VALUES (?, ?, 'classic', ?, 0)`);
+    db.transaction(() => {
+      for (let i = 0; i < 1002; i++) insert.run(`legacy-${i}`, account.id, i);
+    })();
+    runMigrations(db, new URL('../migrations', import.meta.url).pathname);
+    expect(db.prepare('SELECT count(*) AS count FROM score_submissions').get()).toEqual({ count: 1000 });
+    expect(db.prepare('SELECT id FROM score_submissions WHERE id = ?').get('legacy-1')).toBeUndefined();
+    expect(db.prepare('SELECT id FROM score_submissions WHERE id = ?').get('legacy-2')).toEqual({ id: 'legacy-2' });
+  });
+
   it('applies each migration once', () => {
     db = createTestDb();
 
@@ -32,6 +51,7 @@ describe('runMigrations', () => {
       { version: '001_initial.sql' },
       { version: '002_account_save_slots.sql' },
       { version: '003_advanced_stats.sql' },
+      { version: '004_score_history_limit.sql' },
     ]);
     const statColumns = db.prepare('PRAGMA table_info(account_mode_stats)').all() as Array<{ name: string }>;
     expect(statColumns.map(column => column.name)).toEqual(expect.arrayContaining([
@@ -49,6 +69,31 @@ describe('runMigrations', () => {
 });
 
 describe('Repositories', () => {
+  it('bounds score history across modes without changing aggregate stats or other accounts', () => {
+    db = createTestDb();
+    const repos = new Repositories(db);
+    const identity = (subject: string) => repos.findOrCreateAccountForIdentity({
+      issuer: 'https://issuer.example', subject, email: null, emailVerified: false,
+      providerName: 'test', displayName: subject,
+    });
+    const alpha = identity('history-alpha');
+    const beta = identity('history-beta');
+    const insert = db.prepare(`INSERT INTO score_submissions
+      (id, account_id, mode_id, score, longest_streak) VALUES (?, ?, ?, ?, 0)`);
+    const populate = db.transaction(() => {
+      for (let i = 0; i < 1000; i++) insert.run(`alpha-${i}`, alpha.id, i % 2 ? 'gravity' : 'classic', i);
+      insert.run('beta', beta.id, 'classic', 1);
+    });
+    populate();
+    const stats = repos.submitScore(alpha.id, { modeId: 'classic', score: 1234, longestStreak: 2, clientStats: null });
+    const count = db.prepare('SELECT count(*) AS count FROM score_submissions WHERE account_id = ?');
+    expect(count.get(alpha.id)).toEqual({ count: 1000 });
+    expect(count.get(beta.id)).toEqual({ count: 1 });
+    expect(db.prepare('SELECT id FROM score_submissions WHERE id = ?').get('alpha-0')).toBeUndefined();
+    expect(stats.highScore).toBe(1234);
+    expect(repos.leaderboard('classic', 10)[0]?.highScore).toBe(1234);
+  });
+
   it('does not return expired sessions created earlier on the same day', () => {
     db = createTestDb();
     const repos = new Repositories(db);

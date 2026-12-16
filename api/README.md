@@ -21,6 +21,12 @@ Authenticated players have one cloud autosave slot per game mode:
 
 Run migrations before deploying the matching frontend so `account_save_slots` exists.
 
+Score submissions are limited to 60 requests per account per minute across
+all modes and sessions. The API retains the latest 1,000 submissions per
+account; older submission records are removed without changing aggregate stats
+or leaderboards. Migration 004 applies that retention limit to existing data.
+The request limit is in-memory and applies per API process.
+
 `api/yarn.lock` is intentionally committed even though the root repo ignores
 lockfiles by default. The API is a deployable Node service, so the lockfile
 keeps VPS installs aligned with the dependency graph tested locally. Installed

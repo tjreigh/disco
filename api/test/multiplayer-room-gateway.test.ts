@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
-import type { WebSocket } from 'ws';
+import { WebSocket } from 'ws';
 import { buildApp } from '../src/app.js';
+import type { BuildAppOptions } from '../src/app.js';
 import {
   MULTIPLAYER_PROTOCOL_VERSION,
 } from '../src/multiplayer/contracts.js';
@@ -29,13 +30,13 @@ afterEach(async () => {
   db = null;
 });
 
-async function createApp(): Promise<FastifyInstance> {
+async function createApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
   db = createTestDb();
   const roomService = new ScoreRaceRoomService({
     clock: { now: () => Date.now() },
     countdownMs: 5,
   });
-  app = await buildApp(createTestConfig(), db, { roomService, roomTickMs: 5 });
+  app = await buildApp(createTestConfig(), db, { roomService, roomTickMs: 5, ...options });
   await app.ready();
   return app;
 }
@@ -112,6 +113,41 @@ describe('multiplayer room gateway', () => {
 
     expect(limited.statusCode).toBe(429);
     expect(limited.json()).toEqual({ error: 'rate_limited' });
+  });
+
+  it.each([
+    { roomMaxSockets: 1, roomMaxSocketsPerIp: 5 },
+    { roomMaxSockets: 5, roomMaxSocketsPerIp: 1 },
+  ])('limits socket connections and releases capacity on close: %o', async (limits) => {
+    const instance = await createApp(limits);
+    const address = await instance.listen({ port: 0, host: '127.0.0.1' });
+    const connectSocket = () => new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(`${address.replace('http:', 'ws:')}/multiplayer/socket`);
+      socket.once('open', () => resolve(socket));
+      socket.once('error', reject);
+    });
+    const first = await connectSocket();
+    sockets.push(first);
+    await expect(connectSocket()).rejects.toThrow('Unexpected server response: 429');
+    const closed = new Promise<void>(resolve => first.once('close', () => resolve()));
+    first.close();
+    await closed;
+    await vi.waitFor(async () => {
+      const replacement = await connectSocket();
+      sockets.push(replacement);
+      expect(replacement.readyState).toBe(replacement.OPEN);
+    });
+  });
+
+  it('closes unauthenticated sockets despite heartbeats, but keeps authenticated sockets', async () => {
+    const instance = await createApp({ roomAuthenticationTimeoutMs: 50, roomHeartbeatMs: 10 });
+    const admission = await admit(instance, '/multiplayer/rooms');
+    const authenticated = await connect(instance, admission);
+    const idle = await instance.injectWS('/multiplayer/socket');
+    sockets.push(idle);
+    await new Promise<void>(resolve => idle.once('close', () => resolve()));
+    expect(idle.readyState).toBe(idle.CLOSED);
+    expect(authenticated.readyState).toBe(authenticated.OPEN);
   });
 
   it('authenticates sockets, relays canonical progress, and broadcasts one result', async () => {

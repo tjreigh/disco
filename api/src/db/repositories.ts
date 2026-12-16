@@ -451,6 +451,15 @@ export class Repositories {
         input.clientStats ? JSON.stringify(input.clientStats) : null,
       );
 
+      // Score history is diagnostic; aggregate stats and leaderboards are
+      // maintained independently. Bound history across all modes per account.
+      this.db.prepare(`
+        DELETE FROM score_submissions WHERE rowid IN (
+          SELECT rowid FROM score_submissions WHERE account_id = ?
+          ORDER BY rowid DESC LIMIT -1 OFFSET 1000
+        )
+      `).run(accountId);
+
       const current = this.db.prepare(`
         SELECT *
         FROM account_mode_stats

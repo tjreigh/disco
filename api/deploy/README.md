@@ -19,8 +19,9 @@ Install current Node LTS, `sqlite3`, and Caddy on the VPS.
 ```bash
 sudo mkdir -p /srv/disco /etc/disco /var/lib/disco /var/backups/disco
 sudo useradd --system --home /srv/disco --shell /usr/sbin/nologin disco || true
-sudo chown -R disco:disco /srv/disco /var/lib/disco /var/backups/disco
-sudo chmod 750 /var/backups/disco
+sudo chown -R disco:disco /srv/disco /var/lib/disco
+sudo chown root:root /var/backups/disco
+sudo chmod 700 /var/backups/disco
 ```
 
 ## 2. Build the API
@@ -113,11 +114,12 @@ Suggested nightly cron entry:
 15 3 * * * root /usr/local/bin/disco-backup-sqlite /etc/disco/disco-api.env /var/backups/disco
 ```
 
-Backups are created with mode `0600`; the backup directory should be `0750`.
+Backups are created with mode `0600`. The root-run backup directory must be owned by root and not writable by the service account. All parent directories must be owned by root and not group- or world-writable. Auto-deploy uses the separate `/var/lib/disco/backups` directory, owned by `disco`, for its unprivileged pre-migration backups.
 Harden any backups created before this permission policy was installed:
 
 ```bash
-sudo chmod 750 /var/backups/disco
+sudo chown root:root /var/backups/disco
+sudo chmod 700 /var/backups/disco
 sudo find /var/backups/disco -type f -name 'disco-*.sqlite.gz' -exec chmod 600 {} +
 ```
 
@@ -125,7 +127,7 @@ Restore example:
 
 ```bash
 sudo systemctl stop disco-api
-sudo gunzip -c /var/backups/disco/disco-20260102-031500.sqlite.gz > /var/lib/disco/disco.sqlite
+sudo gunzip -c /var/backups/disco/disco-20260102-031500-EXAMPLE.sqlite.gz > /var/lib/disco/disco.sqlite
 sudo chown disco:disco /var/lib/disco/disco.sqlite
 sudo systemctl start disco-api
 ```
@@ -243,7 +245,7 @@ Database migrations are not automatically reversed during a code rollback.
 Doing so could erase writes accepted after restart. Production migrations must
 therefore be backward-compatible with the immediately previous API release
 (the expand/contract pattern). The pre-migration backup in
-`/var/backups/disco` is for deliberate operator recovery, not automatic
+`/var/lib/disco/backups` is for deliberate operator recovery, not automatic
 rollback.
 
 If the initial release has no previous code to restore, or both the candidate

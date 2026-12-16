@@ -49,6 +49,27 @@ function savePayload(modeId: 'classic' | 'gravity' | 'stack' | 'paradox', overri
 }
 
 describe('API routes', () => {
+  it('limits score submissions per account across modes and sessions', async () => {
+    const { repos, account, cookie } = await createAuthedApp();
+    repos.createSession(account.id, 'second-session', new Date(Date.now() + 3_600_000));
+    const other = repos.findOrCreateAccountForIdentity({
+      issuer: 'https://issuer.example', subject: 'other', email: null,
+      emailVerified: false, providerName: 'test', displayName: 'Other',
+    });
+    repos.createSession(other.id, 'other-session', new Date(Date.now() + 3_600_000));
+    const submit = (mode: string, session: string) => app!.inject({
+      method: 'POST', url: `/scores/${mode}`,
+      headers: { cookie: session }, payload: { score: 1, longestStreak: 1 },
+    });
+    for (let i = 0; i < 60; i++) {
+      expect((await submit(i % 2 ? 'gravity' : 'classic', cookie)).statusCode).toBe(201);
+    }
+    expect((await submit('classic', 'disco_session=second-session')).statusCode).toBe(429);
+    expect((await submit('classic', 'disco_session=other-session')).statusCode).toBe(201);
+    expect((await submit('classic', '')).statusCode).toBe(401);
+    expect((db!.prepare('SELECT count(*) AS count FROM score_submissions WHERE account_id = ?').get(account.id) as { count: number }).count).toBe(60);
+  });
+
   it('allows credentialed JSON PUT preflights from the static site origin', async () => {
     const config = createTestConfig();
     db = createTestDb();
