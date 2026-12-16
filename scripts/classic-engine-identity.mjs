@@ -13,7 +13,7 @@ function files(dir) {
     return entry.isFile() && path.endsWith('.ts') && path !== output && path !== join(root, 'src/game/battle.ts') ? [path] : [];
   });
 }
-const inputs = [...files(join(root, 'src/game')), join(root, 'tsconfig.json'), join(root, 'api/tsconfig.game.json'), join(root, 'package-lock.json'), join(root, 'yarn.lock'), join(root, 'api/yarn.lock')].sort();
+const inputs = [...files(join(root, 'src/game')), join(root, 'tsconfig.json'), join(root, 'api/tsconfig.game.json'), join(root, 'yarn.lock'), join(root, 'api/yarn.lock')].sort();
 const hash = createHash('sha256');
 for (const path of inputs) {
   const data = readFileSync(path);

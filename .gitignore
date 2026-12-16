@@ -3,6 +3,7 @@ dist/
 public/
 package-lock.json
 *.lock
+!/yarn.lock
 !api/yarn.lock
 api/data/
 api/dist/
