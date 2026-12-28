@@ -49,7 +49,7 @@ smoke_test() {
   return 1
 }
 
-for command in flock git yarn node curl sudo sqlite3 gzip sed tr dirname ln mv readlink; do
+for command in flock git yarn node curl sudo sqlite3 gzip sed tr dirname ln mv readlink cmp rm; do
   command -v "$command" >/dev/null 2>&1 || fail "required command not found: $command"
 done
 
@@ -76,14 +76,35 @@ fi
 
 cd "$REPO_DIR"
 
-# This checkout is a deploy target, never a workspace — refuse to run over
-# unexpected local changes instead of clobbering them with reset --hard.
-if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
-  fail "tracked or untracked local changes found in $REPO_DIR; refusing to auto-deploy"
-fi
-
 git fetch --quiet origin
 target_sha="$(git rev-parse "origin/$BRANCH")"
+
+# Only discard working-tree files that are byte-for-byte copies of regular
+# files in the fetched target. Never discard staged work, symlinks, deletions,
+# mode changes, or untracked files that do not exist in the target.
+git diff --cached --quiet && git diff --quiet --diff-filter=U \
+  || fail "staged or conflicted changes found in $REPO_DIR; refusing to auto-deploy"
+changed_files=()
+untracked_files=()
+while IFS= read -r -d '' path; do changed_files+=("$path"); done < <(git diff --name-only --no-renames -z)
+while IFS= read -r -d '' path; do untracked_files+=("$path"); done < <(git ls-files --others --exclude-standard -z)
+for path in "${changed_files[@]}" "${untracked_files[@]}"; do
+  [[ -f "$path" && ! -L "$path" ]] \
+    || fail "local path is not a regular file: $path; refusing to auto-deploy"
+  entry="$(GIT_LITERAL_PATHSPECS=1 git ls-tree "$target_sha" -- "$path")"
+  case "$entry" in
+    '100644 blob '*) [[ ! -x "$path" ]] || fail "local file mode differs: $path" ;;
+    '100755 blob '*) [[ -x "$path" ]] || fail "local file mode differs: $path" ;;
+    *) fail "local path is not a regular file in the target: $path; refusing to auto-deploy" ;;
+  esac
+  git cat-file blob "$target_sha:$path" | cmp -s -- "$path" \
+    || fail "local file differs from target: $path; refusing to auto-deploy"
+done
+if ((${#changed_files[@]} + ${#untracked_files[@]})); then
+  log "reconciling ${#changed_files[@]} modified and ${#untracked_files[@]} untracked files identical to $target_sha"
+  for path in "${untracked_files[@]}"; do rm -- "$path"; done
+  git reset --hard "$target_sha"
+fi
 successful_sha=""
 
 if [[ -f "$STATE_FILE" ]]; then

@@ -231,7 +231,11 @@ journalctl -u disco-api-auto-deploy.service -n 100
 
 Before doing any deployment work, the script validates the environment file,
 `API_ORIGIN`, an absolute `DATABASE_PATH`, required commands, the narrow sudo
-grant, and a completely clean control checkout (including untracked files).
+grant, and the control checkout. After fetching the target, it reconciles
+modified and untracked regular files only when their bytes and executable mode
+match that target exactly. It refuses staged changes, conflicts, deletions,
+symlinks, and files that differ from or are absent from the target. Ignored
+files are excluded from this reconciliation.
 
 - Install or build failure: the active release is untouched.
 - Migration failure: the active code release is untouched and the successful

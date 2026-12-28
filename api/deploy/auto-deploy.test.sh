@@ -142,10 +142,35 @@ assert_equal "$sha1" "$(cat "$STATE/success.sha")" "dirty checkout must not adva
 rm "$CONTROL/untracked.txt"
 
 printf 'api change 2\n' > "$SEED/api/change-2.txt"
-git -C "$SEED" add api/change-2.txt
+printf 'updated package\n' > "$SEED/api/package.json"
+git -C "$SEED" add api/change-2.txt api/package.json
 git -C "$SEED" commit --quiet -m "api change 2"
 git -C "$SEED" push --quiet
 sha2="$(git -C "$SEED" rev-parse HEAD)"
+
+# A partial copy of the pushed commit must not block deployment. Any mismatch
+# must stop before even the matching untracked files are removed.
+cp "$SEED/api/change-2.txt" "$CONTROL/api/change-2.txt"
+printf 'different local edit\n' > "$CONTROL/api/package.json"
+if run_deploy; then
+  echo "FAIL: different tracked content unexpectedly succeeded" >&2
+  exit 1
+fi
+[[ -f "$CONTROL/api/change-2.txt" ]] || { echo "FAIL: matching file was removed before validation" >&2; exit 1; }
+assert_equal "different local edit" "$(cat "$CONTROL/api/package.json")" "different content must be preserved"
+cp "$SEED/api/package.json" "$CONTROL/api/package.json"
+git -C "$CONTROL" add api/package.json
+if run_deploy; then
+  echo "FAIL: staged change unexpectedly succeeded" >&2
+  exit 1
+fi
+git -C "$CONTROL" reset -q HEAD -- api/package.json
+chmod +x "$CONTROL/api/change-2.txt"
+if run_deploy; then
+  echo "FAIL: changed file mode unexpectedly succeeded" >&2
+  exit 1
+fi
+chmod -x "$CONTROL/api/change-2.txt"
 
 touch "$STATE/fail-build"
 if run_deploy; then
