@@ -85,6 +85,7 @@ vi.mock('../../ui/home-screen.js', () => ({
     isGameMenuOpen = vi.fn(() => false);
     refreshStats = vi.fn();
     refreshAuth = vi.fn();
+    setRecordingState = vi.fn();
     setSoundEnabled = vi.fn();
     setAdvancedHudEnabled = vi.fn();
     setLaneHintsEnabled = vi.fn();
@@ -95,6 +96,24 @@ vi.mock('../../ui/home-screen.js', () => ({
       this.onSelectMode = onSelectMode;
       homeScreenInstances.push(this);
     }
+  },
+}));
+
+vi.mock('../../platform/classic-recording-manager.js', () => ({
+  ClassicRecordingManager: class {
+    view = vi.fn(() => ({ accountId: null, eligible: false, canManage: false, canClearLocal: false, enabled: false, busy: false, message: '' }));
+    subscribe = vi.fn(() => vi.fn());
+    setAccount = vi.fn(async () => {});
+    setEnabled = vi.fn();
+    start = vi.fn();
+    ensureStarted = vi.fn();
+    capture = vi.fn();
+    stop = vi.fn();
+    retry = vi.fn();
+    reconnect = vi.fn();
+    refreshConsent = vi.fn();
+    deleteAll = vi.fn(async () => {});
+    deleteLocal = vi.fn(async () => {});
   },
 }));
 

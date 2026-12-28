@@ -37,6 +37,8 @@ import type { UiMounts } from '../ui/ui-root.js';
 import { LocalBoardSession } from './local-board-session.js';
 import { PlayTimeTracker } from './play-time-tracker.js';
 import { UserSettingsStore } from '../platform/user-settings-store.js';
+import { ClassicRecordingManager } from '../platform/classic-recording-manager.js';
+import { RECORDING_PREFERENCE_PREFIX } from '../platform/classic-recording-access.js';
 import type { ZoomControls } from '../ui/zoom-controls.js';
 
 const TURN_PIP_CAPACITY = Math.max(
@@ -81,6 +83,12 @@ export class SoloSessionController {
   // LocalBoardSession.pause()/resume() is a single freeze/thaw, not a stack.
   private readonly playbackPauseReasons = new Set<string>();
   private readonly userSettings = new UserSettingsStore();
+  private readonly recording = new ClassicRecordingManager();
+  private unsubscribeRecording: (() => void) | null = null;
+  private recordingSyncTimer = 0;
+  private readonly handleRecordingStorage = (event: StorageEvent): void => {
+    if (event.key === null || event.key.startsWith(RECORDING_PREFERENCE_PREFIX)) this.recording.refreshConsent();
+  };
   private advancedHudEnabled = this.userSettings.get().advancedHud;
   private laneHintsEnabled = this.userSettings.get().laneHints;
   private discsBrokenThisGame = 0;
@@ -88,6 +96,7 @@ export class SoloSessionController {
   private displayedDiscsBrokenThisGame = 0;
   private readonly refreshSavesOnFocus = (): void => {
     this.refreshSavesForMenu();
+    this.recording.reconnect();
   };
   private readonly handleVisibilityChange = (): void => {
     if (document.visibilityState === 'visible') {
@@ -120,6 +129,7 @@ export class SoloSessionController {
     this.session = new LocalBoardSession({
       rules: this.mode.rules,
       events: {
+        onClassicDecision: decision => this.recording.capture(decision),
         onStableTurn: result => this.handleStableSessionTurn(result),
         onTurn: result => this.handleSessionTurn(result),
         onStepStart: step => this.handleSessionStepStart(step),
@@ -163,6 +173,11 @@ export class SoloSessionController {
     this.homeScreen.onRequestToggleSound = () => this.toggleSound();
     this.homeScreen.onRequestToggleAdvancedHud = () => this.toggleAdvancedHud();
     this.homeScreen.onRequestToggleLaneHints = () => this.toggleLaneHints();
+    this.homeScreen.onRequestToggleRecording = () => {
+      try { this.recording.setEnabled(!this.recording.view().enabled); } catch { /* Status explains why. */ }
+    };
+    this.homeScreen.onRequestDeleteRecordings = () => { void this.recording.deleteAll().catch(() => {}); };
+    this.homeScreen.onRequestClearLocalRecordings = () => { void this.recording.deleteLocal().catch(() => {}); };
     if (zoomControls) {
       this.homeScreen.onRequestZoomIn = () => zoomControls.zoomIn();
       this.homeScreen.onRequestZoomOut = () => zoomControls.zoomOut();
@@ -213,10 +228,16 @@ export class SoloSessionController {
     this.homeScreen.setAdvancedHudEnabled(this.advancedHudEnabled);
     this.homeScreen.setLaneHintsEnabled(this.laneHintsEnabled);
     this.unsubscribeStatsStore = this.statsStore.subscribe(() => this.handleStatsStoreUpdate());
+    this.unsubscribeRecording = this.recording.subscribe(() => this.homeScreen.setRecordingState(this.recording.view()));
+    this.homeScreen.setRecordingState(this.recording.view());
+    void this.recording.setAccount(this.statsStore.getState().account?.id ?? null);
     this.unsubscribeSaveStore = this.saveStore.subscribe(() => this.handleSaveStoreUpdate());
     this.handleSaveStoreUpdate();
     this.homeScreen.open();
     window.addEventListener('focus', this.refreshSavesOnFocus);
+    window.addEventListener('online', this.refreshSavesOnFocus);
+    window.addEventListener('storage', this.handleRecordingStorage);
+    this.recordingSyncTimer = window.setInterval(() => this.recording.retry(), 30_000);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.input = new InputHandler(
@@ -307,6 +328,7 @@ export class SoloSessionController {
   }
 
   private startGame(mode: SoloModeDefinition): void {
+    this.recording.stop();
     this.gameOverScreen.close();
     this.rewindDialog.hide();
     this.saveDialogMode = null;
@@ -315,6 +337,7 @@ export class SoloSessionController {
     this.mode = mode;
     this.syncLaneHintsAvailability();
     this.session.configure(mode.rules, this.debugSeedOverride());
+    if (mode.id === 'classic' && this.state.phase === GamePhase.WaitingForDrop && this.debugSeedOverride() === undefined) this.recording.start(this.session.exportSave());
     this.stats = this.statsStore.loadStats(mode.id);
     this.captureGameStartRecords();
     setGridSize(mode.rules.board.cols, mode.rules.board.rows);
@@ -328,6 +351,7 @@ export class SoloSessionController {
   }
 
   private startTutorial(mode: SoloModeDefinition): void {
+    this.recording.stop();
     this.gameOverScreen.close();
     this.rewindDialog.hide();
     const tutorial = TUTORIALS[mode.id];
@@ -350,6 +374,7 @@ export class SoloSessionController {
   }
 
   private returnToMenu(): void {
+    this.recording.stop();
     this.finalizeCurrentGame();
     this.gameOverScreen.close();
     this.rewindDialog.hide();
@@ -503,6 +528,9 @@ export class SoloSessionController {
   }
 
   private handleDrop(col: number): void {
+    if (this.mode.id === 'classic' && !this.activeTutorial && this.debugSeedOverride() === undefined) {
+      this.recording.ensureStarted(() => this.session.exportSave());
+    }
     this.session.drop(col);
   }
 
@@ -669,6 +697,7 @@ export class SoloSessionController {
   private handleStatsStoreUpdate(): void {
     this.homeScreen.refreshStats();
     this.homeScreen.refreshAuth();
+    void this.recording.setAccount(this.statsStore.getState().account?.id ?? null);
     if (this.state.phase === GamePhase.Menu || this.state.phase === GamePhase.GameOver) {
       this.stats = this.statsStore.loadStats(this.mode.id);
     }
@@ -728,11 +757,14 @@ export class SoloSessionController {
   }
 
   private async logout(): Promise<void> {
+    this.recording.stop();
+    void this.recording.setAccount(null);
     await this.statsStore.logout();
     await this.saveStore.setAuthState(null);
   }
 
   private restart(): void {
+    this.recording.stop();
     this.finalizeCurrentGame();
     this.gameOverScreen.close();
     this.rewindDialog.hide();
@@ -743,6 +775,7 @@ export class SoloSessionController {
     }
     this.saveStore.remove(this.mode.id);
     this.session.restart();
+    if (this.mode.id === 'classic' && this.state.phase === GamePhase.WaitingForDrop && this.debugSeedOverride() === undefined) this.recording.start(this.session.exportSave());
     this.debug.reset();
     this.captureGameStartRecords();
     this.gameRecorded = false;
@@ -826,6 +859,7 @@ export class SoloSessionController {
       this.gameOverScreen.close();
       this.session.loadSave(save, mode.rules);
       this.mode = mode;
+      if (mode.id === 'classic' && this.state.phase === GamePhase.WaitingForDrop && this.debugSeedOverride() === undefined) this.recording.start(this.session.exportSave());
     this.syncLaneHintsAvailability();
       this.stats = this.statsStore.loadStats(mode.id);
       this.captureGameStartRecords();
@@ -881,6 +915,7 @@ export class SoloSessionController {
   }
 
   private openDebugPanel(): void {
+    if (this.state.phase !== GamePhase.Menu) this.recording.stop();
     if (this.homeScreen.isGameMenuOpen()) this.resumeGame();
     this.debug.open();
   }
@@ -889,6 +924,7 @@ export class SoloSessionController {
     if (this.activeTutorial
       || this.state.phase === GamePhase.Menu
       || this.state.phase === GamePhase.GameOver) return;
+    this.recording.stop();
     this.setGameOver();
   }
 
@@ -909,6 +945,11 @@ export class SoloSessionController {
   destroy(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('focus', this.refreshSavesOnFocus);
+    window.removeEventListener('online', this.refreshSavesOnFocus);
+    window.removeEventListener('storage', this.handleRecordingStorage);
+    window.clearInterval(this.recordingSyncTimer);
+    this.recording.stop();
+    this.unsubscribeRecording?.();
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.unsubscribeStatsStore?.();
     this.unsubscribeSaveStore?.();

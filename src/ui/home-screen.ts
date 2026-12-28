@@ -2,6 +2,7 @@ import { MULTIPLAYER_MODES } from '../game/modes/index.js';
 import type { MultiplayerModeDefinition, SoloModeDefinition } from '../game/modes/mode.js';
 import type { GameStats } from '../game/stats.js';
 import type { AccountStatsState } from '../platform/account-stats-store.js';
+import type { ClassicRecordingView } from '../platform/classic-recording-manager.js';
 import { ConfirmDialog } from './confirm-dialog.js';
 import { blurOnClick, cloneTemplate, mustQuery } from './dom-utils.js';
 import { applyInert } from './inert-siblings.js';
@@ -19,6 +20,12 @@ const MODE_DOUBLE_CLICK_MS = 400;
 export class HomeScreen {
   private readonly overlay: HTMLElement;
   private readonly authBar: HTMLElement;
+  private readonly recordingPanel: HTMLElement;
+  private readonly recordingStatus: HTMLElement;
+  private readonly recordingToggle: HTMLButtonElement;
+  private readonly recordingDelete: HTMLButtonElement;
+  private readonly recordingClearLocal: HTMLButtonElement;
+  private readonly settingsModal: ModalController;
   private readonly cardsContainer: HTMLElement;
   private readonly modeDetails: HTMLElement;
   private readonly footer: HTMLElement;
@@ -46,6 +53,9 @@ export class HomeScreen {
   onRequestToggleSound?: () => void;
   onRequestToggleAdvancedHud?: () => void;
   onRequestToggleLaneHints?: () => void;
+  onRequestToggleRecording?: () => void;
+  onRequestDeleteRecordings?: () => void;
+  onRequestClearLocalRecordings?: () => void;
   onRequestZoomIn?: () => void;
   onRequestZoomOut?: () => void;
   onRequestZoomReset?: () => void;
@@ -70,6 +80,15 @@ export class HomeScreen {
     this.selectedModeId = this.modes[0]?.id ?? '';
     this.selectedMultiplayerModeId = MULTIPLAYER_MODES[0]?.id ?? '';
     this.authBar = mustQuery(mainFragment, '.home-auth');
+    const settingsFragment = cloneTemplate('tpl-home-screen-settings');
+    const settings = mustQuery<HTMLElement>(settingsFragment, '.home-settings');
+    const closeSettings = mustQuery<HTMLButtonElement>(settingsFragment, '.home-settings__close');
+    this.recordingPanel = mustQuery(settingsFragment, '.home-recording');
+    this.recordingStatus = mustQuery(settingsFragment, '.home-recording__status');
+    this.recordingToggle = mustQuery(settingsFragment, '[data-recording-action="toggle"]');
+    this.recordingDelete = mustQuery(settingsFragment, '[data-recording-action="delete"]');
+    this.recordingClearLocal = mustQuery(settingsFragment, '[data-recording-action="clear-local"]');
+    this.recordingToggle.addEventListener('click', () => this.onRequestToggleRecording?.());
     this.cardsContainer = mustQuery(mainFragment, '.home-mode-list');
     this.modeDetails = mustQuery(mainFragment, '.home-mode-detail');
     this.footer = mustQuery(mainFragment, '.home-footer');
@@ -121,6 +140,33 @@ export class HomeScreen {
     window.addEventListener('offline', applyMultiplayerConnectivity);
 
     this.mount.append(mainFragment);
+    this.mount.append(settingsFragment);
+    this.settingsModal = new ModalController(settings, {
+      openClass: 'home-settings--open',
+      initialFocus: () => closeSettings,
+      inertTargets: this.modalBackground,
+      onEscape: () => this.settingsModal.close(),
+    });
+    closeSettings.addEventListener('click', () => this.settingsModal.close());
+    blurOnClick(closeSettings);
+
+    const deleteRecordings = new ConfirmDialog(this.mount, this.modalBackground, {
+      title: 'DELETE RECORDINGS?',
+      description: 'Deletes recordings from the active server database and this device. Backups, other tabs, and other devices may retain copies.',
+      confirmLabel: 'DELETE RECORDINGS',
+      onConfirm: () => this.onRequestDeleteRecordings?.(),
+    });
+    const clearLocalRecordings = new ConfirmDialog(this.mount, this.modalBackground, {
+      title: 'CLEAR LOCAL RECORDINGS?',
+      description: 'Removes recordings stored on this device, including unsynced data. Server copies remain.',
+      confirmLabel: 'CLEAR LOCAL',
+      onConfirm: () => this.onRequestClearLocalRecordings?.(),
+    });
+    this.recordingDelete.addEventListener('click', () => deleteRecordings.open());
+    this.recordingClearLocal.addEventListener('click', () => clearLocalRecordings.open());
+    blurOnClick(this.recordingToggle);
+    blurOnClick(this.recordingDelete);
+    blurOnClick(this.recordingClearLocal);
 
     const menuFragment = cloneTemplate('tpl-home-screen-game-menu');
     this.menuButton = mustQuery(menuFragment, '.home-back-button');
@@ -199,6 +245,7 @@ export class HomeScreen {
   }
 
   close(): void {
+    this.settingsModal.close();
     this.overlay.classList.remove('home-screen--open');
     this.overlay.setAttribute('aria-hidden', 'true');
     this.menuButton.classList.add('home-back-button--visible');
@@ -263,6 +310,15 @@ export class HomeScreen {
     this.renderAuth();
   }
 
+  setRecordingState(view: ClassicRecordingView): void {
+    this.recordingPanel.hidden = view.accountId === null;
+    this.recordingStatus.textContent = view.message;
+    this.recordingToggle.textContent = view.enabled ? 'TURN RECORDING OFF' : 'RECORD CLASSIC';
+    this.recordingToggle.disabled = view.busy || (!view.enabled && !view.eligible);
+    this.recordingDelete.disabled = view.busy || !view.canManage;
+    this.recordingClearLocal.disabled = view.busy || !view.canClearLocal;
+  }
+
   setSaveLoading(loading: boolean): void {
     if (this.saveLoading === loading) return;
     this.saveLoading = loading;
@@ -272,6 +328,7 @@ export class HomeScreen {
   private renderAuth(): void {
     this.authBar.replaceChildren();
     const auth = this.getAuthState();
+    if (!auth.account) this.settingsModal.close();
 
     const status = document.createElement('span');
     status.className = 'home-auth-status';
@@ -300,6 +357,14 @@ export class HomeScreen {
     blurOnClick(button);
 
     this.authBar.append(status, button);
+    if (auth.account) {
+      const settings = document.createElement('button');
+      settings.type = 'button';
+      settings.className = 'home-auth-button';
+      settings.textContent = 'SETTINGS';
+      settings.addEventListener('click', () => this.settingsModal.open());
+      this.authBar.append(settings);
+    }
   }
 
   private setBackgroundInert(inert: boolean): void {

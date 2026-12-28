@@ -284,6 +284,32 @@ describe('HomeScreen', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
+  test('opens recording settings next to sign out and supports nested confirmation', () => {
+    const home = createHome({ authState: auth({ account: { id: 'acct-1', displayName: 'Ada' } }) });
+    const onToggle = vi.fn();
+    home.onRequestToggleRecording = onToggle;
+    home.setRecordingState({ accountId: 'acct-1', eligible: true, canManage: true, canClearLocal: true, enabled: false, busy: false, message: 'Recording is off.' });
+    home.open();
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.home-auth button')];
+    expect(buttons.map(button => button.textContent)).toEqual(['SIGN OUT', 'SETTINGS']);
+    const settings = document.querySelector<HTMLElement>('.home-settings')!;
+    buttons[1]!.focus();
+    buttons[1]!.click();
+    expect(settings.classList).toContain('home-settings--open');
+    expect(document.querySelector<HTMLElement>('.home-screen')!.inert).toBe(true);
+    expect(document.activeElement).toBe(settings.querySelector('.home-settings__close'));
+    settings.querySelector<HTMLButtonElement>('[data-recording-action="toggle"]')!.click();
+    expect(onToggle).toHaveBeenCalledOnce();
+    settings.querySelector<HTMLButtonElement>('[data-recording-action="delete"]')!.click();
+    expect(settings.inert).toBe(true);
+    const confirmation = document.querySelector<HTMLElement>('.restart-confirmation--open')!;
+    confirmation.querySelector<HTMLButtonElement>('[data-confirm-dialog-action="cancel"]')!.click();
+    expect(settings.inert).toBe(false);
+    settings.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(settings.classList).not.toContain('home-settings--open');
+    expect(document.querySelector<HTMLElement>('.home-screen')!.inert).toBe(false);
+  });
+
   test('open, close, and game menu callbacks update menu state', () => {
     const home = createHome();
     const onResume = vi.fn();
@@ -351,7 +377,7 @@ describe('HomeScreen', () => {
     closeMenuButton.click();
 
     restartButton.click();
-    const restartDialog = document.querySelector<HTMLElement>('.restart-confirmation')!;
+    const restartDialog = document.querySelector<HTMLElement>('.restart-confirmation--open')!;
     const cancelRestart = Array.from(restartDialog.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.textContent === 'CANCEL')!;
     const confirmRestart = Array.from(restartDialog.querySelectorAll<HTMLButtonElement>('button'))

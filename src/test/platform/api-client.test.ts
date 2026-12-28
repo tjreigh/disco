@@ -117,6 +117,13 @@ describe('me', () => {
   });
 });
 
+describe('recording eligibility', () => {
+  test('requires the gate response to identify the expected account', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ accountId: 'other' }), { status: 200 }));
+    await expect(new DiscoApiClient('https://api.example.test').checkRecordingEligibility('owner')).rejects.toThrow('account changed');
+  });
+});
+
 describe('getStats', () => {
   test('parses the stats array', async () => {
     const stats = [{

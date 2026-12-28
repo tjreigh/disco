@@ -1,5 +1,7 @@
 import type { GameStats } from '../game/stats.js';
 import type { SaveGameV1 } from '../game/save.js';
+import type { ClassicRecordedTurn, ClassicRecording } from '../game/classic-recording.js';
+import type { RecordingProvenance } from './recording-provenance.js';
 
 export interface PublicAccount {
   id: string;
@@ -51,6 +53,15 @@ export interface PutSaveRequest {
   expectedRevision: number;
   runId: string | null;
   save: SaveGameV1 | null;
+}
+
+export interface PutRecordingRequest {
+  expectedAccountId: string;
+  provenance: RecordingProvenance;
+  header: Omit<ClassicRecording, 'recordingId' | 'turns' | 'status'>;
+  turns: readonly ClassicRecordedTurn[];
+  status: ClassicRecording['status'];
+  expectedTurnCount: number;
 }
 
 /** A compare-and-swap save write lost a race with another client. */
@@ -183,5 +194,38 @@ export class DiscoApiClient {
       body: JSON.stringify(request),
     }));
     return response.save;
+  }
+
+  /** The server's account gate is authoritative; 403 means recording is unavailable. */
+  async checkRecordingEligibility(expectedAccountId: string): Promise<void> {
+    const result = await parseJson<{ accountId: string }>(await fetch(`${this.baseUrl}/recordings?limit=1`, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(15_000),
+    }));
+    if (result.accountId !== expectedAccountId) throw new Error('Recording account changed');
+  }
+
+  async listRecordings(after?: string): Promise<{ recordings: Array<{ id: string }>; nextAfter: string | null }> {
+    const query = new URLSearchParams({ limit: '50' });
+    if (after) query.set('after', after);
+    return await parseJson(await fetch(`${this.baseUrl}/recordings?${query}`, { credentials: 'include', signal: AbortSignal.timeout(15_000) }));
+  }
+
+  async deleteRecording(recordingId: string, expectedAccountId: string): Promise<void> {
+    await parseJson(await fetch(`${this.baseUrl}/recordings/${encodeURIComponent(recordingId)}/delete`, {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedAccountId }),
+      signal: AbortSignal.timeout(15_000),
+    }));
+  }
+
+  async putRecording(recordingId: string, request: PutRecordingRequest): Promise<{ turnCount: number; status: ClassicRecording['status'] }> {
+    return await parseJson(await fetch(`${this.baseUrl}/recordings/${encodeURIComponent(recordingId)}`, {
+      method: 'PUT',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(15_000),
+    }));
   }
 }

@@ -4,6 +4,11 @@ import { describe, expect, test, vi } from 'vitest';
 import { LocalBoardSession } from '../../app/local-board-session.js';
 import { CLASSIC_RULES, GRAVITY_RULES, RATION_RULES } from '../../game/modes/index.js';
 import { GamePhase } from '../../game/state.js';
+import { CLASSIC_ENGINE_ID } from '../../game/classic-engine-identity.js';
+import { validateClassicRecording } from '../../game/classic-recording.js';
+import type { ClassicRecordedTurn, ClassicRecording } from '../../game/classic-recording.js';
+import { makeEmptyBoard } from '../../game/board.js';
+import { DiscKind } from '../../game/model.js';
 
 function drain(session: LocalBoardSession, maxFrames = 30): void {
   let now = 0;
@@ -14,6 +19,72 @@ function drain(session: LocalBoardSession, maxFrames = 30): void {
 }
 
 describe('LocalBoardSession', () => {
+  test('captures accepted Classic decisions that replay through game over', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const turns: ClassicRecordedTurn[] = [];
+      const session = new LocalBoardSession({
+        rules: CLASSIC_RULES, seed,
+        events: { onClassicDecision: decision => turns.push({ sequence: turns.length + 1, ...decision }) },
+      });
+      for (let index = 0; index < 200; index++) {
+        const lanes = session.state.board[0]!.map((cell, lane) => cell === null ? lane : -1).filter(lane => lane >= 0);
+        if (lanes.length === 0) break;
+        const result = session.drop(lanes[index % lanes.length]!);
+        expect(result.accepted).toBe(true);
+        if (result.gameOver) break;
+        drain(session);
+      }
+      const recording: ClassicRecording = {
+        version: 1, recordingId: `session-${seed}`, modeId: 'classic', rulesVersion: CLASSIC_RULES.version,
+        engineId: CLASSIC_ENGINE_ID, baseline: { kind: 'new', seed, turnIndex: 0 }, turns,
+        status: turns.at(-1)!.after.gameOver ? 'completed' : 'in-progress',
+      };
+      expect(recording.status).toBe('completed');
+      expect(validateClassicRecording(recording)).toMatchObject({ ok: true });
+    }
+  });
+
+  test('captures a resumed save without publishing rejected or non-Classic turns', () => {
+    const source = new LocalBoardSession({ rules: CLASSIC_RULES, seed: 12 });
+    source.drop(2);
+    drain(source);
+    const save = source.exportSave();
+    const turns: ClassicRecordedTurn[] = [];
+    const onClassicDecision = vi.fn((decision: Omit<ClassicRecordedTurn, 'sequence'>) => {
+      turns.push({ sequence: turns.length + 1, ...decision });
+    });
+    const session = new LocalBoardSession({ rules: CLASSIC_RULES, events: { onClassicDecision } });
+    session.loadSave(save, CLASSIC_RULES);
+    expect(session.drop(3).accepted).toBe(true);
+    expect(session.drop(3).accepted).toBe(false);
+    expect(onClassicDecision).toHaveBeenCalledOnce();
+    expect(validateClassicRecording({
+      version: 1, recordingId: 'partial', modeId: 'classic', rulesVersion: CLASSIC_RULES.version,
+      engineId: CLASSIC_ENGINE_ID, baseline: { kind: 'save', save, turnIndex: save.state.dropCount },
+      turns, status: 'in-progress',
+    })).toMatchObject({ ok: true });
+    session.configure(RATION_RULES, 1);
+    expect(session.drop(0).accepted).toBe(true);
+    expect(onClassicDecision).toHaveBeenCalledOnce();
+  });
+
+  test('does not capture scripted play or its tutorial continuation', () => {
+    const onClassicDecision = vi.fn();
+    const session = new LocalBoardSession({ rules: CLASSIC_RULES, seed: 1, events: { onClassicDecision } });
+    session.loadScriptedState({
+      board: makeEmptyBoard(7, 7),
+      currentDisc: { id: 1, value: 2, kind: DiscKind.Numbered },
+    });
+    expect(session.drop(0).accepted).toBe(true);
+    drain(session);
+    session.continueFromTutorial();
+    expect(session.drop(1).accepted).toBe(true);
+    expect(onClassicDecision).not.toHaveBeenCalled();
+    session.restart();
+    expect(session.drop(2).accepted).toBe(true);
+    expect(onClassicDecision).toHaveBeenCalledOnce();
+  });
+
   test('holds the stable engine state while visual playback catches up', () => {
     const onTurn = vi.fn();
     const onStepComplete = vi.fn();

@@ -19,7 +19,14 @@ const baseline = z.union([
 ]);
 const header = z.object({ version: z.literal(1), modeId: z.literal('classic'), rulesVersion: z.number().int().min(1).max(100000), engineId: z.string().regex(/^sha256:[a-f0-9]{64}$/), baseline }).strict();
 const status = z.enum(['in-progress', 'completed', 'abandoned']);
-const batch = z.object({ header, turns: z.array(turn).max(32), status, expectedTurnCount: z.number().int().min(0).max(100000) }).strict().superRefine((value, ctx) => {
+const provenance = z.object({
+  sourceRevision: z.string().regex(/^[a-f0-9]{40}$/),
+  gameArtifactId: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  compilerVersion: z.string().min(1).max(80),
+  buildNodeVersion: z.string().min(1).max(80),
+  browserRuntime: z.string().min(1).max(512),
+}).strict();
+const batch = z.object({ expectedAccountId: z.string().min(1).max(128), header, provenance, turns: z.array(turn).max(32), status, expectedTurnCount: z.number().int().min(0).max(100000) }).strict().superRefine((value, ctx) => {
   for (let i = 1; i < value.turns.length; i++) {
     if (value.turns[i]!.sequence !== value.turns[i - 1]!.sequence + 1) ctx.addIssue({ code: 'custom', message: 'turns must be contiguous' });
   }
@@ -29,7 +36,7 @@ const listQuery = z.object({ after: id.optional(), limit: z.coerce.number().int(
 const turnsQuery = z.object({ after: z.coerce.number().int().min(0).max(100000).default(0), limit: z.coerce.number().int().min(1).max(32).default(32) }).strict();
 const rateLimit = { max: 120, timeWindow: '1 minute' } as const;
 
-type Row = { header_json: string; status: string; turn_count: number };
+type Row = { header_json: string; provenance_json: string | null; status: string; turn_count: number };
 // Sort keys recursively so retries do not depend on JSON object ordering.
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -42,19 +49,21 @@ function canonical(value: unknown): string {
 
 export async function registerRecordingRoutes(app: FastifyInstance, config: AppConfig, db: Db): Promise<void> {
   const gate = async (request: FastifyRequest, reply: FastifyReply) => {
+    reply.header('cache-control', 'no-store');
     await requireSession(request, reply);
     if (reply.sent) return;
     if (!config.recordingAccountId || request.auth!.account.id !== config.recordingAccountId) await reply.code(403).send({ error: 'recording_disabled' });
   };
-  const get = db.prepare('SELECT header_json, status, turn_count FROM classic_recordings WHERE account_id = ? AND recording_id = ?');
+  const get = db.prepare('SELECT header_json, provenance_json, status, turn_count FROM classic_recordings WHERE account_id = ? AND recording_id = ?');
   const getTurn = db.prepare('SELECT turn_json FROM classic_recording_turns WHERE account_id = ? AND recording_id = ? AND sequence = ?');
   const write = db.transaction((account: string, recordingId: string, body: z.infer<typeof batch>) => {
     let row = get.get(account, recordingId) as Row | undefined;
     const head = canonical(body.header);
-    if (row && row.header_json !== head) return { conflict: true, row };
+    const build = canonical(body.provenance);
+    if (row && (row.header_json !== head || row.provenance_json !== build)) return { conflict: true, row };
     if (!row) {
       if (body.turns.length > 0 && body.turns[0]!.sequence !== 1) return { conflict: true, row: undefined };
-      db.prepare('INSERT INTO classic_recordings (account_id, recording_id, header_json, status) VALUES (?, ?, ?, ?)').run(account, recordingId, head, 'in-progress');
+      db.prepare('INSERT INTO classic_recordings (account_id, recording_id, header_json, provenance_json, status) VALUES (?, ?, ?, ?, ?)').run(account, recordingId, head, build, 'in-progress');
       row = get.get(account, recordingId) as Row;
     }
     let count = row.turn_count;
@@ -78,6 +87,9 @@ export async function registerRecordingRoutes(app: FastifyInstance, config: AppC
     const { id: recordingId } = params.parse(request.params);
     z.object({}).strict().parse(request.query);
     const body = batch.parse(request.body);
+    if (body.expectedAccountId !== request.auth!.account.id) {
+      return reply.code(409).send({ error: 'account_mismatch' });
+    }
     try {
       const result = write(request.auth!.account.id, recordingId, body);
       if (result.conflict) return reply.code(409).send({ error: 'recording_conflict', current: result.row ? { turnCount: result.row.turn_count, status: result.row.status } : null });
@@ -95,7 +107,15 @@ export async function registerRecordingRoutes(app: FastifyInstance, config: AppC
     const rows = db.prepare('SELECT recording_id AS id, status, turn_count AS turnCount FROM classic_recordings WHERE account_id = ? AND recording_id > ? ORDER BY recording_id LIMIT ?').all(request.auth!.account.id, query.after ?? '', query.limit + 1) as { id: string; status: string; turnCount: number }[];
     const hasMore = rows.length > query.limit;
     const recordings = rows.slice(0, query.limit);
-    return { recordings, nextAfter: hasMore ? recordings.at(-1)!.id : null };
+    return { accountId: request.auth!.account.id, recordings, nextAfter: hasMore ? recordings.at(-1)!.id : null };
+  });
+  app.post('/recordings/:id/delete', { preHandler: gate, bodyLimit: 1024, config: { rateLimit } }, async (request, reply) => {
+    const { id: recordingId } = params.parse(request.params);
+    z.object({}).strict().parse(request.query);
+    const body = z.object({ expectedAccountId: z.string().min(1).max(128) }).strict().parse(request.body);
+    if (body.expectedAccountId !== request.auth!.account.id) return reply.code(409).send({ error: 'account_mismatch' });
+    db.prepare('DELETE FROM classic_recordings WHERE account_id = ? AND recording_id = ?').run(request.auth!.account.id, recordingId);
+    return { ok: true };
   });
   app.get('/recordings/:id', { preHandler: gate, config: { rateLimit } }, async (request, reply) => {
     const { id: recordingId } = params.parse(request.params);
@@ -104,7 +124,7 @@ export async function registerRecordingRoutes(app: FastifyInstance, config: AppC
     const row = get.get(account, recordingId) as Row | undefined;
     if (!row) return reply.code(404).send({ error: 'not_found' });
     const turns = (db.prepare('SELECT turn_json FROM classic_recording_turns WHERE account_id = ? AND recording_id = ? AND sequence > ? ORDER BY sequence LIMIT ?').all(account, recordingId, query.after, query.limit) as { turn_json: string }[]).map(item => JSON.parse(item.turn_json) as unknown);
-    return { recordingId, header: JSON.parse(row.header_json) as unknown, status: row.status, turnCount: row.turn_count, turns, nextAfter: query.after + turns.length < row.turn_count ? query.after + turns.length : null };
+    return { recordingId, header: JSON.parse(row.header_json) as unknown, provenance: row.provenance_json === null ? null : JSON.parse(row.provenance_json) as unknown, status: row.status, turnCount: row.turn_count, turns, nextAfter: query.after + turns.length < row.turn_count ? query.after + turns.length : null };
   });
 }
 class Conflict extends Error { constructor(readonly row: Row) { super('recording conflict'); } }

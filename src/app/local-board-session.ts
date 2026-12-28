@@ -1,5 +1,7 @@
 import { deepCloneBoard, makeEmptyBoard } from '../game/board.js';
 import { GameEngine } from '../game/engine.js';
+import { classicCheckpoint, classicObservation } from '../game/classic-recording.js';
+import type { ClassicCheckpoint, ClassicObservation } from '../game/classic-recording.js';
 import { formatMultiplier } from './format.js';
 import type {
   GameOverReason,
@@ -76,6 +78,12 @@ export interface LocalBoardSessionView {
 }
 
 export interface LocalBoardSessionEvents {
+  /** An accepted Classic decision at the synchronous engine boundary. */
+  readonly onClassicDecision?: (decision: {
+    readonly lane: number;
+    readonly before: ClassicObservation;
+    readonly after: ClassicCheckpoint;
+  }) => void;
   /** Accepted turn, before presentation temporarily changes the engine phase. */
   readonly onStableTurn?: (result: TurnResult) => void;
   /** Fired after presentation setup for accepted turns, or immediately for rejected turns. */
@@ -122,6 +130,7 @@ export class LocalBoardSession {
   private lastStackScore: StackScoreView | null = null;
   private stackCascadeActive = false;
   private tutorialPresentation = false;
+  private scriptedRun = false;
   private paused = false;
   private pauseStartedAt = 0;
 
@@ -173,6 +182,7 @@ export class LocalBoardSession {
     this.rules = rules;
     this.engine.reconfigure(rules, seed);
     this.tutorialPresentation = false;
+    this.scriptedRun = false;
     this.resetPresentation(makeEmptyBoard(rules.board.cols, rules.board.rows));
     this.resetRunState();
   }
@@ -180,6 +190,7 @@ export class LocalBoardSession {
   restart(): void {
     this.engine.restart();
     this.tutorialPresentation = false;
+    this.scriptedRun = false;
     this.resetPresentation(makeEmptyBoard(this.rules.board.cols, this.rules.board.rows));
     this.resetRunState();
   }
@@ -188,6 +199,7 @@ export class LocalBoardSession {
     this.rules = rules;
     const loaded = this.engine.loadSave(save, rules);
     this.tutorialPresentation = false;
+    this.scriptedRun = false;
     this.resetPresentation(deepCloneBoard(this.state.board));
     this.longestStreak = loaded.session.longestStreak;
     this.rewindLongestStreaks = (
@@ -203,6 +215,7 @@ export class LocalBoardSession {
     this.rules = options.rules ?? this.rules;
     this.engine.loadScriptedState(options);
     this.tutorialPresentation = true;
+    this.scriptedRun = true;
     this.resetPresentation(deepCloneBoard(options.board));
     this.resetStackPresentation();
   }
@@ -245,8 +258,14 @@ export class LocalBoardSession {
   drop(lane: number): TurnResult {
     const previousLevelProgress = this.snapshotLevelProgress();
     const previousLongestStreak = this.longestStreak;
+    const before = this.events.onClassicDecision && this.rules.id === 'classic'
+      && !this.scriptedRun && this.state.phase === GamePhase.WaitingForDrop
+      ? classicObservation(this.state) : null;
     const result = this.engine.drop(lane);
+    const decision = before && result.accepted
+      ? { lane, before, after: classicCheckpoint(this.state, result) } : null;
     this.acceptTurnResult(result, previousLevelProgress, previousLongestStreak);
+    if (decision) this.events.onClassicDecision?.(decision);
     return result;
   }
 

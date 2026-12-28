@@ -47,6 +47,26 @@
     </nav>
   </footer>
 </template>
+<template id="tpl-home-screen-settings">
+  <section class="home-settings" role="dialog" aria-modal="true" aria-labelledby="home-settings-title" aria-hidden="true">
+    <div class="home-settings__panel">
+      <header class="home-settings__header">
+        <h2 id="home-settings-title">SETTINGS</h2>
+        <button type="button" class="home-settings__close" aria-label="Close settings">×</button>
+      </header>
+      <section class="home-recording" aria-labelledby="home-recording-title" hidden>
+        <h3 id="home-recording-title">CLASSIC RECORDING</h3>
+        <p>Optional: save your Classic moves and browser/build details to train a CPU. Recordings sync to your account; enable recording separately on each device.</p>
+        <p class="home-recording__status" role="status"></p>
+        <div class="home-recording__actions">
+          <button type="button" class="home-auth-button" data-recording-action="toggle"></button>
+          <button type="button" class="home-auth-button" data-recording-action="delete">DELETE RECORDINGS</button>
+          <button type="button" class="home-auth-button" data-recording-action="clear-local">CLEAR LOCAL</button>
+        </div>
+      </section>
+    </div>
+  </section>
+</template>
 <template id="tpl-home-screen-game-menu">
   <button type="button" class="home-back-button" aria-label="Game menu" aria-hidden="true">
     <span class="home-back-button__icon" aria-hidden="true"><i></i><i></i><i></i></span>
